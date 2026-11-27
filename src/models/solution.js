@@ -27,6 +27,7 @@ export class SolutionSolver extends AnswerKey {
 
   // Parses and evaluates a solution expression using the supplied operands.
   static solve(rule, operands) {
+    if (typeof rule !== 'string') throw new Error('Complete the solution expression.')
     const normalized = rule.replace(/−/g, '-').toUpperCase()
     const tokens = normalized.match(/[A-Z][A-Z0-9]*|\d+(?:\.\d+)?|[()+\-*/^]/g) || []
     if (tokens.join('') !== normalized.replace(/\s/g, '')) {
@@ -34,19 +35,21 @@ export class SolutionSolver extends AnswerKey {
     }
     let index = 0
 
-    // Reads a number, operand, unary sign, or parenthesized expression.
+    // Reads a number, operand, or parenthesized expression.
     function atom() {
       const token = tokens[index++]
       let value
       if (token === '(') {
         value = expression()
         if (tokens[index++] !== ')') throw new Error('Check solution parentheses.')
-      } else if (token === '-' || token === '+') {
-        value = token === '-' ? -atom() : atom()
-      } else if (token && Object.hasOwn(operands, token)) {
-        value = Number(operands[token])
       } else if (token && /^\d/.test(token)) {
         value = Number(token)
+      } else if (token && /^[A-Z]/.test(token)) {
+        const operand = Object.hasOwn(operands, token) ? operands[token] : undefined
+        if (operand == null || String(operand).trim() === '' || !Number.isFinite(Number(operand))) {
+          throw new Error(`Enter a valid value for operand ${token}.`)
+        }
+        value = Number(operand)
       } else {
         throw new Error('Complete the solution expression.')
       }
@@ -58,17 +61,31 @@ export class SolutionSolver extends AnswerKey {
       let value = atom()
       if (tokens[index] === '^') {
         index++
-        value = Operator.execute('^', value, power())
+        value = Operator.execute('^', value, signedPower())
+      }
+      return value
+    }
+
+    // Applies signs after exponentiation and allows negative exponents.
+    function signedPower() {
+      const sign = tokens[index]
+      let value
+      if (sign === '-' || sign === '+') {
+        index++
+        value = signedPower()
+        if (sign === '-') value = -value
+      } else {
+        value = power()
       }
       return value
     }
 
     // Evaluates multiplication and division.
     function term() {
-      let value = power()
+      let value = signedPower()
       while (tokens[index] === '*' || tokens[index] === '/') {
         const operator = tokens[index++]
-        value = Operator.execute(operator, value, power())
+        value = Operator.execute(operator, value, signedPower())
       }
       return value
     }
@@ -91,8 +108,8 @@ export class SolutionSolver extends AnswerKey {
     return Math.abs(result) < Number.MAX_VALUE / 10000 ? Math.round(result * 10000) / 10000 : result
   }
 
-  // Builds an answer key from saved or calculated answers.
+  // Builds an answer key from current problem values.
   static fromProblems(problems) {
-    return new SolutionSolver(problems.map(problem => problem.answer ?? problem.solve()))
+    return new SolutionSolver(problems.map(problem => problem.solveOrBlank()))
   }
 }

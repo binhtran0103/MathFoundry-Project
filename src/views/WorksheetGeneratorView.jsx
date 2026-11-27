@@ -35,6 +35,8 @@ export default function WorksheetGeneratorView({ controller }) {
   function renderWorksheetProblem(problem, index) {
     const { objects, minX, minY, sceneWidth, sceneHeight } = worksheetScenes[index]
     const { values } = problem
+    const answer = answers ? answerKey.answerAt(index) : null
+    const showFallback = answer != null && !objects.some(item => item.type === 'answer')
     return <div className={`problem ${worksheetTemplate.style}`} key={index}><span className="problem-number">{String(index+1).padStart(2,'0')}</span><div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
       const position = { left: `${(item.centerX - minX) / sceneWidth * 100}%`, top: `${(item.centerY - minY) / sceneHeight * 100}%`, width: `${item.sourceWidth / sceneWidth * 100}%`, height: `${item.sourceHeight / sceneHeight * 100}%`, '--token-font-size': `${18 / sceneWidth * 100}cqw` }
       return item.type === 'operand'
@@ -42,9 +44,9 @@ export default function WorksheetGeneratorView({ controller }) {
         : item.type === 'operator'
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'
-            ? <div key={item.id} className="snapshot-token snapshot-answer-space" style={position}>{answerKey?.answerAt(index) ?? ''}</div>
+            ? <div key={item.id} className="snapshot-token snapshot-answer-space" style={position}>{answer}</div>
             : <div key={item.id} className="snapshot-token snapshot-bar" style={position}/>
-    })}</div></div></div>
+    })}</div></div>{showFallback && <div className="snapshot-answer">Answer {answer}</div>}</div>
   }
 
   const worksheetColumns = problems.length <= 8 ? 2 : problems.length <= 16 ? 3 : problems.length <= 24 ? 4 : 5

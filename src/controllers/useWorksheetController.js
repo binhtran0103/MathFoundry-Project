@@ -211,15 +211,9 @@ export default function useWorksheetController() {
     }
   }
 
-  // Toggles the answer key when a worksheet has answers.
+  // Toggles answer visibility for the current worksheet.
   function setAnswers(show) {
-    try {
-      if (show && worksheet.answerKey.solutions.length === 0) throw new Error('Generate a worksheet to see its answers.')
-      setShowAnswers(show)
-      setError('')
-    } catch (error) {
-      setError(error.message)
-    }
+    setShowAnswers(show)
   }
 
   // Updates the canvas items and applies any additional design changes.

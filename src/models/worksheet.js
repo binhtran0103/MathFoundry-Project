@@ -182,7 +182,7 @@ export class ProblemInstance {
   // Initializes a problem using saved values and any default layout or rule.
   constructor({ values, a, b, answer, expression, layout }, rule, defaultLayout) {
     this.values = values || { A: a, B: b }
-    this.expression = expression || rule
+    this.expression = expression ?? rule
     this.answer = answer
     this.layout = layout || defaultLayout
   }
@@ -192,18 +192,29 @@ export class ProblemInstance {
     return SolutionSolver.solve(this.expression, this.values)
   }
 
+  // Leaves an unavailable answer blank without affecting other problems.
+  solveOrBlank() {
+    let answer
+    try {
+      answer = this.solve()
+    } catch {
+      answer = null
+    }
+    return answer
+  }
+
   // Copies the problem and calculates its answer.
   withAnswer(values = this.values) {
     const instance = new ProblemInstance({ ...this, values })
-    instance.answer = instance.solve()
+    instance.answer = instance.solveOrBlank()
     return instance
   }
 
   // Formats the problem for storage and omits shared defaults.
   toRecord(defaultLayout, defaultRule) {
-    const { values, answer, layout, expression } = this
+    const { values, layout, expression } = this
     return {
-      values, answer,
+      values, answer: this.solve(),
       ...(layout !== defaultLayout && { layout }),
       ...(expression !== defaultRule && { expression }),
     }
@@ -248,7 +259,7 @@ export class Worksheet {
     const problem = this.problems[index]
     const operand = this.template.canvasItems.find(item => item instanceof Operand && item.value === name)
     const settings = operand || new Operand({ constraint: operandSettings(this.template, name) })
-    const nextValue = value === undefined ? settings.regenerate(problem.values[name]) : Number(value)
+    const nextValue = value === undefined ? settings.regenerate(problem.values[name]) : value === '' ? null : Number(value)
     const problems = [...this.problems]
     problems[index] = problem.withAnswer({ ...problem.values, [name]: nextValue })
     return new Worksheet(this.template, problems, this.layout)
@@ -296,7 +307,6 @@ export class Worksheet {
   // Validates the problems and builds a record for the library.
   toItem({ title, kind }) {
     const { template, problems, layout } = this
-    for (const problem of problems) problem.solve()
     const { grade, tags, operator } = template
     const { canvasWidth, canvasHeight, items } = layout
     const sharedLayout = items === template.canvasItems
