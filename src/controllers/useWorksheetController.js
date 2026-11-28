@@ -6,15 +6,10 @@ import { catalogDetails, copyCatalogItem, examples, filterCatalog } from '../mod
 import { read, write } from '../models/storage.js'
 import { workspaceRequest } from '../models/workspaceApi.js'
 
-const temporaryDesignKey = 'temporary'
 const savedDesignKey = id => `saved:${id}`
-const exampleDesignKey = id => `example:${id}`
 
 function defaultWorksheet() {
-  const template = new ProblemTemplate()
-  return Worksheet.generateFromSources([{
-    template, layout: template.layout(), label: template.name, key: exampleDesignKey('addition'),
-  }], 12)
+  return Worksheet.generate(new ProblemTemplate(), 12)
 }
 
 // Manages worksheet editing, navigation, and workspace actions.
@@ -25,7 +20,6 @@ export default function useWorksheetController() {
   const [title, setTitle] = useState(worksheet.template.name)
   const [designTitle, setDesignTitle] = useState(worksheet.template.name)
   const [editorSavedDesign, setEditorSavedDesign] = useState(null)
-  const [temporaryDesign, setTemporaryDesign] = useState(null)
   const [count, setCount] = useState(12)
   const [selectedObject, setSelectedObject] = useState('operand-a')
   const [dragPreview, setDragPreview] = useState(null)
@@ -136,13 +130,14 @@ export default function useWorksheetController() {
     }, () => setCatalogError('The public catalog is unavailable.'))
   }
   // Loads a worksheet and resets the editor selection and answer display.
-  function openWorksheet(next, nextTitle, savedDesign, sourceKey) {
+  function openWorksheet(next, nextTitle, savedDesign) {
     setEditingPublication(null)
     copiedDesignId.current = null
     copiedWorksheetId.current = null
-    const key = savedDesign ? savedDesignKey(savedDesign.id) : sourceKey
     const [primary, ...additional] = next.sources
-    setWorksheet(key ? new Worksheet([{ ...primary, label: nextTitle, key }, ...additional], next.problems) : next)
+    setWorksheet(savedDesign ? new Worksheet([
+      { ...primary, label: nextTitle, key: savedDesignKey(savedDesign.id) }, ...additional,
+    ], next.problems) : next)
     setTemplate(next.template)
     setTitle(nextTitle)
     setDesignTitle(nextTitle)
@@ -156,8 +151,7 @@ export default function useWorksheetController() {
   function openInWorksheetGenerator(item) {
     try {
       const next = profile?.openSavedWork(item.id) || Worksheet.fromItem(item)
-      const exampleKey = examples.includes(item) ? exampleDesignKey(item.id) : undefined
-      openWorksheet(next, item.title || item.name, savedDesigns.find(entry => entry.id === item.id), exampleKey)
+      openWorksheet(next, item.title || item.name, savedDesigns.find(entry => entry.id === item.id))
       setShowAnswers(item.showAnswers === true)
       navigate('Create worksheet')
     } catch (error) {
@@ -217,15 +211,13 @@ export default function useWorksheetController() {
     const bounds = canvasRef.current?.getBoundingClientRect()
     const layout = design.layout(bounds?.width, bounds?.height)
     return Worksheet.generateFromSources([{
-      template: design, layout, label: designTitle.trim() || 'Untitled problem', key: temporaryDesignKey,
+      template: design, layout, label: designTitle.trim() || 'Untitled problem',
     }], count)
   }
 
-  const sourceOptions = [
-    ...(temporaryDesign ? [{ key: temporaryDesignKey, label: temporaryDesign.label, source: temporaryDesign }] : []),
-    ...savedDesigns.map(item => ({ key: savedDesignKey(item.id), label: item.title || item.name, item })),
-    ...examples.map(item => ({ key: exampleDesignKey(item.id), label: item.name, item })),
-  ].filter(option => !worksheet.sources.some(source => source.key === option.key))
+  const sourceOptions = savedDesigns
+    .map(item => ({ key: savedDesignKey(item.id), label: item.title || item.name, item }))
+    .filter(option => !worksheet.sources.some(source => source.key === option.key))
 
   // A changed design list starts a new alternating sequence.
   function applyWorksheetSources(sources) {
@@ -239,7 +231,7 @@ export default function useWorksheetController() {
     const option = sourceOptions.find(option => option.key === key)
     if (!option || worksheet.sources.length >= 30) return
     try {
-      const source = option.source ?? Worksheet.fromItem(option.item).sources[0]
+      const source = Worksheet.fromItem(option.item).sources[0]
       applyWorksheetSources([...worksheet.sources, { ...source, key, label: option.label }])
     } catch (error) {
       setError(error.message)
@@ -288,7 +280,6 @@ export default function useWorksheetController() {
       copiedWorksheetId.current = null
       if (editingPublication?.kind === 'Worksheet') setEditingPublication(null)
       setTitle(designTitle)
-      if (!savedDesign) setTemporaryDesign(next.sources[0])
       navigate('Create worksheet')
       toast('Worksheet created from your problem layout.')
     } catch (error) {
@@ -532,13 +523,10 @@ export default function useWorksheetController() {
         navigate('Design a Problem')
       } else {
         const draft = isDesign ? new Worksheet([{
-          ...next.sources[0], key: temporaryDesignKey, label: nextTitle,
+          ...next.sources[0], label: nextTitle,
         }], next.problems) : next
-        openWorksheet(draft, nextTitle, null, examples.includes(item) ? exampleDesignKey(item.id) : undefined)
+        openWorksheet(draft, nextTitle)
         copiedWorksheetId.current = copy.id
-        if (isDesign) {
-          setTemporaryDesign(draft.sources[0])
-        }
         setShowAnswers(copy.showAnswers === true)
         navigate('Create worksheet')
       }
@@ -670,7 +658,6 @@ export default function useWorksheetController() {
       setWorkspace(await accountRequest('logout', { method: 'POST' }))
       const initial = defaultWorksheet()
       openWorksheet(initial, initial.template.name)
-      setTemporaryDesign(null)
       setModal(null)
       navigate('Overview')
       toast('Signed out.')

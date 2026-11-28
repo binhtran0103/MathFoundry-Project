@@ -114,9 +114,11 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
           <option value="" disabled>Add a problem design</option>
           {sourceOptions.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
         </select>
-        <small id="worksheet-design-help">{canAssignDesigns
-          ? 'Choose a design in any problem slot. Adding or removing a design starts a new alternating sequence.'
-          : 'Add a design to alternate problems across the worksheet.'}</small>
+        <small id="worksheet-design-help">
+          {!sourceOptions.length && 'Save a problem design to My library to add it here. '}
+          {canAssignDesigns && 'Choose a design in any problem slot. Adding or removing a design starts a new alternating sequence.'}
+          {!canAssignDesigns && sourceOptions.length > 0 && 'Add a design to alternate problems across the worksheet.'}
+        </small>
       </fieldset>}
       <label>Worksheet title<input value={title} maxLength={80} onChange={e => setTitle(e.target.value)}/></label>
       <label>

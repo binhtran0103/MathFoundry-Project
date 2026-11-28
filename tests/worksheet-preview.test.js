@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { ProblemTemplate, Worksheet, initialDesign } from '../src/models/worksheet.js'
@@ -16,6 +17,45 @@ function findElement(node, predicate) {
   }
   return result
 }
+
+test('the add-design picker offers only problem designs saved to the current library', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  try {
+    const { default: useWorksheetController } = await server.ssrLoadModule('/src/controllers/useWorksheetController.js')
+    const { default: WorksheetGeneratorView } = await server.ssrLoadModule('/src/views/WorksheetGeneratorView.jsx')
+    let saved = []
+    const items = {
+      get 'mf-saved'() { return saved },
+      'mf-public': [{ id: 'public-design', title: 'Public design', kind: 'Problem design' }],
+    }
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true, value: { getItem: key => JSON.stringify(items[key] ?? null) },
+    })
+
+    function Picker() {
+      const view = WorksheetGeneratorView({ controller: useWorksheetController() })
+      return findElement(view, node => node.props['aria-label'] === 'Add problem design')
+    }
+    const markup = () => renderToStaticMarkup(createElement(Picker))
+    assert.match(markup(), /<select[^>]* disabled=""/)
+    saved = [
+      { id: 'saved-design', title: 'My saved design', kind: 'Problem design' },
+      { id: 'saved-worksheet', title: 'My saved worksheet', kind: 'Worksheet' },
+    ]
+    const picker = markup()
+    assert.deepEqual([...picker.matchAll(/<option\b[^>]*>([^<]+)<\/option>/g)].map(match => match[1]),
+      ['Add a problem design', 'My saved design'])
+  } finally {
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+    await server.close()
+  }
+})
 
 test('the worksheet switch reveals the current answers in the printable preview', async () => {
   const server = await createServer({
