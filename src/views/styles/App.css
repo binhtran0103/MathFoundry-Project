@@ -63,6 +63,15 @@
 .snapshot-fraction-operand input{text-align:center}
 .snapshot-token.snapshot-fraction-answer{font-size:inherit!important;font-variant-numeric:tabular-nums lining-nums}
 
+.worksheet-designs{min-width:0;margin:0 0 16px;padding:0;border:0}
+.worksheet-designs legend{color:#496340;font-size:11px;font-weight:600}
+.worksheet-designs ul{display:grid;gap:5px;margin:7px 0;padding:0;list-style:none}
+.worksheet-designs li{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;background:#f0f4e7;border-radius:4px;font-size:11px;overflow-wrap:anywhere}
+.worksheet-designs li button{flex:none;padding:4px}
+.worksheet-designs small{display:block;margin-top:6px;color:#597247;font-size:10px;line-height:1.5}
+.problem-design-select{min-width:0;flex:none;margin:0 0 3px;padding:2px 4px;background:#f7f9f2;font-size:10px;text-overflow:ellipsis}
+@media print{.problem-design-select{display:none!important}}
+
 .catalog-controls,.catalog-actions{flex-wrap:wrap}
 .catalog-actions{display:flex;gap:8px;align-items:center}
 .catalog-attribution{font-size:10px;color:#64745b;margin:8px 0}

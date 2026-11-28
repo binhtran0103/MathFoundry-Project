@@ -13,9 +13,25 @@ const itemIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 // Represents an API error with an HTTP status.
 class RequestError extends Error {
   // Stores the status and message for the error response.
-  constructor(status, message) {
+  constructor(status, message, conflicts) {
     super(message)
     this.status = status
+    this.conflicts = conflicts
+  }
+}
+
+function overwriteIdsFrom(body) {
+  const ids = body.overwriteIds ?? []
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && itemIdPattern.test(id))) {
+    throw new RequestError(400, 'Choose valid library items to overwrite.')
+  }
+  return ids
+}
+
+function checkNameConflict(result) {
+  if (result.conflicts) {
+    throw new RequestError(409, 'You already saved work with this name and type.',
+      result.conflicts.map(({ id, title }) => ({ id, title })))
   }
 }
 
@@ -83,29 +99,40 @@ function normalizeCredentials(body, register) {
 
 // Checks that a worksheet or design is valid before saving.
 function validateItem(item) {
+  const additional = item?.additionalSources ?? []
   if (typeof item?.id !== 'string' || !itemIdPattern.test(item.id) ||
       typeof item.title !== 'string' || !item.title.trim() ||
       typeof item.tags !== 'string' || typeof item.grade !== 'string' ||
       (item.description != null && typeof item.description !== 'string') ||
       (item.showAnswers != null && typeof item.showAnswers !== 'boolean') ||
       !['Worksheet', 'Problem design'].includes(item.kind) ||
-      typeof item.design?.rule !== 'string' ||
-      !['operator', 'style', 'operandFont', 'grade', 'tags'].every(key =>
-        item.design[key] == null || typeof item.design[key] === 'string') ||
-      (item.design.canvasItems != null && !validCanvas(item.design.canvasItems)) ||
-      !validDesign(item.design) ||
-      (item.layout != null && !validLayout(item.layout)) ||
+      !validSource(item) ||
+      !Array.isArray(additional) || additional.length > 29 ||
+      (item.kind === 'Problem design' && additional.length > 0) || !additional.every(validSource) ||
       !Array.isArray(item.problems) || item.count !== item.problems.length ||
-      item.count > 30 || !item.problems.every(validProblem)) {
+      item.count > 30 || !item.problems.every(problem => validProblem(problem, additional.length))) {
     throw new RequestError(400, 'This worksheet or problem design is invalid.')
   }
+  const sources = [item, ...additional]
   try {
     for (const problem of item.problems) {
-      new ProblemInstance(problem, item.design.rule).solve()
+      new ProblemInstance(problem, sources[problem.sourceIndex ?? 0].design.rule).solve()
     }
   } catch {
     throw new RequestError(400, 'This worksheet contains an invalid problem.')
   }
+}
+
+// Validates a design and its default layout in a worksheet snapshot.
+function validSource(source) {
+  const design = source?.design
+  return typeof design?.rule === 'string' &&
+    ['operator', 'style', 'operandFont', 'grade', 'tags'].every(key =>
+      design[key] == null || typeof design[key] === 'string') &&
+    (design.canvasItems == null || validCanvas(design.canvasItems)) &&
+    validDesign(design) &&
+    (source.layout == null || validLayout(source.layout)) &&
+    (source.sourceLabel == null || typeof source.sourceLabel === 'string')
 }
 
 // Validates publication metadata for new and existing public items.
@@ -178,11 +205,12 @@ function validLayout(layout) {
 }
 
 // Checks the saved fields for an individual problem.
-function validProblem(problem) {
+function validProblem(problem, maxSourceIndex) {
   let valid = false
   if (problem && typeof problem === 'object') {
-    const { a, b, answer, expression, layout, values } = problem
-    valid = (answer == null || Number.isFinite(answer) || typeof answer === 'boolean') &&
+    const { a, b, answer, expression, layout, values, sourceIndex = 0 } = problem
+    valid = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex <= maxSourceIndex &&
+      (answer == null || Number.isFinite(answer) || typeof answer === 'boolean') &&
       (a == null || Number.isFinite(a)) && (b == null || Number.isFinite(b)) &&
       (expression == null || typeof expression === 'string') &&
       (layout == null || validLayout(layout)) &&
@@ -273,8 +301,10 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       } else if (managePublication) {
         let details
         let replacement
+        let overwriteIds
         if (method === 'PATCH') {
           const body = await readJson(request)
+          overwriteIds = overwriteIdsFrom(body)
           replacement = body.item
           if (replacement != null) {
             validateItem(replacement)
@@ -283,18 +313,23 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
           details = publicationDetails(body, replacement?.tags)
         }
         if (!store.getUser(tokenHash, Date.now())) throw new RequestError(401, 'Sign in again to manage your publication.')
-        const changed = method === 'PATCH'
-          ? store.editPublication(user.id, publicationId, details, replacement)
-          : store.unpublish(user.id, publicationId)
-        if (!changed) throw new RequestError(404, 'This publication could not be found in your account.')
+        const result = method === 'PATCH'
+          ? store.editPublication(user.id, publicationId, details, replacement, overwriteIds)
+          : { changed: store.unpublish(user.id, publicationId) }
+        checkNameConflict(result)
+        if (!result.changed) throw new RequestError(404, 'This publication could not be found in your account.')
       } else if (method === 'DELETE') {
         store.removeItem(user.id, itemId)
       } else {
-        const { item, publish } = await readJson(request)
+        const body = await readJson(request)
+        const { item, publish } = body
         validateItem(item)
         if (!store.getUser(tokenHash, Date.now())) throw new RequestError(401, 'Sign in again to save your work.')
         const record = publish === true ? { ...item, ...publicationDetails(item, item.tags) } : item
-        if (!store.saveItem(user.id, record, publish === true, Date.now())) {
+        const result = store.saveItem(user.id, record, publish === true, Date.now(), overwriteIdsFrom(body))
+        checkNameConflict(result)
+        if (result.idConflict) throw new RequestError(409, 'This item has already been saved under a different name.')
+        if (!result.changed) {
           const kind = item.kind === 'Worksheet' ? 'worksheets' : 'problem templates'
           throw new RequestError(409, `Your account has reached the storage limit for ${kind}. Delete a private item of the same type to free a slot.`)
         }
@@ -309,7 +344,9 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       const pathname = request.url?.split('?')[0]
       if (!pathname?.startsWith('/api/')) return next()
       handle(request, response, pathname).catch(error => {
-        if (error instanceof RequestError) return send(response, error.status, { error: error.message })
+        if (error instanceof RequestError) {
+          return send(response, error.status, { error: error.message, conflicts: error.conflicts })
+        }
         console.error(error)
         send(response, 500, { error: 'MathFoundry could not complete the request.' })
       })

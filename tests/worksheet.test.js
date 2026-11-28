@@ -51,6 +51,36 @@ test('a worksheet round trips with shared layout, operand settings, and editable
   assert.equal(restored.changeOperand(0, 'AB').answerKey.answerAt(0), 28)
 })
 
+test('mixed worksheets alternate designs and retain manual assignments across regeneration and storage', () => {
+  const { template: addition } = fixedAddition(2)
+  const { template: sum } = fixedAddition(3)
+  const product = sum.with({ rule: 'A * (B + C)', style: 'vertical' })
+    .with({ canvasItems: sum.canvasItems.map(item => item.value === 'A'
+      ? item.withSettings({ mode: 'fixed', value: 5 })
+      : item) })
+  const productLayout = product.layout(850, 310)
+  const sheet = Worksheet.generateFromSources([
+    { template: addition, layout: addition.layout(), label: 'Addition' },
+    { template: product, layout: productLayout, label: 'Products and sums' },
+  ], 4)
+  assert.deepEqual(sheet.answerKey.solutions, [2, 10, 2, 10])
+  const edited = sheet.changeProblemSource(0, 1).changeOperand(0, 'C', 3)
+  assert.equal(edited.problems[1], sheet.problems[1])
+  assert.deepEqual(edited.answerKey.solutions, [20, 10, 2, 10])
+  assert.equal(edited.problems[0].layout, productLayout)
+
+  const saved = JSON.parse(JSON.stringify(edited.toItem({ title: 'Mixed review', kind: 'Worksheet' })))
+  assert.equal(saved.additionalSources[0].layout.items, undefined)
+  assert.equal(saved.problems[0].expression, undefined)
+  const restored = Worksheet.fromItem(saved)
+  assert.equal(restored.sources[1].label, 'Products and sums')
+  assert.equal(restored.problems[0].layout.canvasHeight, 310)
+  assert.equal(restored.changeOperand(0, 'A').answerKey.answerAt(0), 20)
+  const regenerated = restored.regenerate(6)
+  assert.deepEqual(regenerated.problems.map(problem => problem.sourceIndex), [1, 1, 0, 1, 0, 1])
+  assert.deepEqual(regenerated.answerKey.solutions, [10, 10, 2, 10, 2, 10])
+})
+
 test('legacy worksheet records restore their operand settings and saved values', () => {
   const item = {
     design: {

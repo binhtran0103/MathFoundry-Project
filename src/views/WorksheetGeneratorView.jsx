@@ -5,12 +5,14 @@ import { symbols, operandSettings } from '../models/worksheet.js'
 export default function WorksheetGeneratorView({ controller, previewOnly = false }) {
   const { title, setTitle, count, setCount, problems, answerKey, answers, setAnswers, navigate,
     worksheetTemplate, setWorksheetPresentation, regenerateWorksheet, changeOperand,
-    worksheetDesignSelection, selectWorksheetDesign, savedDesignOptions, temporaryDesignOption } = controller
+    worksheetSources = [], sourceOptions = [], addWorksheetSource, removeWorksheetSource, changeProblemSource } = controller
+  const canAssignDesigns = !previewOnly && worksheetSources.length > 1
 
   // Resolves a problem's display objects and canvas dimensions.
   function getWorksheetScene(problem) {
     const layout = problem.layout
-    const items = Array.isArray(layout) ? layout : layout.items || worksheetTemplate.canvasItems
+    const template = worksheetSources[problem.sourceIndex]?.template ?? worksheetTemplate
+    const items = Array.isArray(layout) ? layout : layout.items || template.canvasItems
     const sourceWidth = Array.isArray(layout) ? 700 : layout.canvasWidth || 700
     const sourceHeight = Array.isArray(layout) ? 420 : layout.canvasHeight || 420
     // Expand each group in canvas coordinates so preview and print share its spacing.
@@ -53,13 +55,19 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
   function renderWorksheetProblem(problem, index) {
     const { objects, minX, minY, sceneWidth, sceneHeight } = worksheetScenes[index]
     const { values } = problem
+    const template = worksheetSources[problem.sourceIndex]?.template ?? worksheetTemplate
     const solution = answers ? answerKey.answerAt(index) : null
     const answer = typeof solution === 'boolean' ? (solution ? 'True' : 'False') : solution
     const showFallback = answer != null && !objects.some(item => item.type === 'answer')
-    return <div className={`problem ${worksheetTemplate.style}`} key={index}><span className="problem-number">{String(index+1).padStart(2,'0')}</span><div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
+    return <div className={`problem ${template.style}`} key={index}><span className="problem-number">{String(index+1).padStart(2,'0')}</span>
+      {canAssignDesigns && <select className="problem-design-select" aria-label={`Problem ${index + 1} design`}
+        value={problem.sourceIndex} onChange={event => changeProblemSource(index, Number(event.target.value))}>
+        {worksheetSources.map(({ label }, position) => <option key={position} value={position}>{label}</option>)}
+      </select>}
+      <div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
       const position = { left: `${(item.centerX - minX) / sceneWidth * 100}%`, top: `${(item.centerY - minY) / sceneHeight * 100}%`, width: `${item.sourceWidth / sceneWidth * 100}%`, height: `${item.sourceHeight / sceneHeight * 100}%`, '--token-font-size': `${18 / sceneWidth * 100}cqw` }
       return item.type === 'operand'
-        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" readOnly={previewOnly} value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{!previewOnly && operandSettings(worksheetTemplate,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
+        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" readOnly={previewOnly} value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{!previewOnly && operandSettings(template,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
         : item.type === 'operator'
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'
@@ -91,15 +99,27 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
   return <>
     {!previewOnly && <section className="settings-panel">
       <div className="panel-heading"><Icon name="pen"/><h2>Worksheet settings</h2></div>
-      <label>
-        Problem design
-        <select value={worksheetDesignSelection} onChange={event => selectWorksheetDesign(event.target.value)}>
-          {!worksheetDesignSelection && <option value="" disabled>Current worksheet design</option>}
-          {temporaryDesignOption && <option value={temporaryDesignOption.value}>{temporaryDesignOption.label} (Temporary)</option>}
-          {savedDesignOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+      {worksheetSources.length > 0 && <fieldset className="worksheet-designs">
+        <legend>Problem designs</legend>
+        <ul>
+          {worksheetSources.map(({ label }, index) => <li key={index}>
+            <span>{label}</span>
+            {canAssignDesigns && <button type="button" className="text-button" aria-label={`Remove ${label}`}
+              onClick={() => removeWorksheetSource(index)}><Icon name="close" size={14}/></button>}
+          </li>)}
+        </ul>
+        <select aria-label="Add problem design" aria-describedby="worksheet-design-help" value=""
+          disabled={!sourceOptions.length || worksheetSources.length >= 30}
+          onChange={event => addWorksheetSource(event.target.value)}>
+          <option value="" disabled>Add a problem design</option>
+          {sourceOptions.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
         </select>
-        {!savedDesignOptions.length && <small>Save a problem design to add it here.</small>}
-      </label>
+        <small id="worksheet-design-help">
+          {!sourceOptions.length && 'Save a problem design to My library to add it here. '}
+          {canAssignDesigns && 'Choose a design in any problem slot. Adding or removing a design starts a new alternating sequence.'}
+          {!canAssignDesigns && sourceOptions.length > 0 && 'Add a design to alternate problems across the worksheet.'}
+        </small>
+      </fieldset>}
       <label>Worksheet title<input value={title} maxLength={80} onChange={e => setTitle(e.target.value)}/></label>
       <label>
         Operand font
@@ -126,7 +146,7 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
       <button className="text-button full" onClick={() => navigate('Design a Problem')}>Open problem editor <Icon name="arrow" size={16}/></button>
     </section>}
     <section className="preview-panel worksheet-stage">
-      <div className="preview-toolbar"><span><i/>LIVE PREVIEW</span><span>{problems.length} problems · Letter 8.5 × 11 in</span></div><div className={`worksheet operand-font-${worksheetTemplate.operandFont || 'mono'}`} style={{'--problem-font': `${worksheetFontSize}px`, '--problem-rows': worksheetRows, '--problem-columns': worksheetColumns}}><div className="worksheet-brand">MATHFOUNDRY <span>{worksheetTemplate.grade} · PRACTICE SERIES</span></div><h2>{title || 'Untitled worksheet'}</h2><p className="worksheet-instruction">{answers ? 'Answer key • Solutions shown below' : 'Take your time. Show your thinking. You’ve got this.'}</p><div className="student-line">Name <span/> Date <span/></div><div className={`worksheet-problems ${worksheetColumns > 2 ? 'three-columns' : ''}`}>{problems.map(renderWorksheetProblem)}</div><div className="worksheet-footer"><span>Small steps. Big discoveries.</span><span>MathFoundry · 1</span></div></div><div className="preview-caption"><Icon name="check" size={15}/>Worksheet problems are generated from your reusable problem design.</div>
+      <div className="preview-toolbar"><span><i/>LIVE PREVIEW</span><span>{problems.length} problems · Letter 8.5 × 11 in</span></div><div className={`worksheet operand-font-${worksheetTemplate.operandFont || 'mono'}`} style={{'--problem-font': `${worksheetFontSize}px`, '--problem-rows': worksheetRows, '--problem-columns': worksheetColumns}}><div className="worksheet-brand">MATHFOUNDRY <span>{worksheetTemplate.grade} · PRACTICE SERIES</span></div><h2>{title || 'Untitled worksheet'}</h2><p className="worksheet-instruction">{answers ? 'Answer key • Solutions shown below' : 'Take your time. Show your thinking. You’ve got this.'}</p><div className="student-line">Name <span/> Date <span/></div><div className={`worksheet-problems ${worksheetColumns > 2 ? 'three-columns' : ''}`}>{problems.map(renderWorksheetProblem)}</div><div className="worksheet-footer"><span>Small steps. Big discoveries.</span><span>MathFoundry · 1</span></div></div>
     </section>
   </>
 }

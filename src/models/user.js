@@ -15,7 +15,7 @@ export class User {
 
   // Finds browser-saved items that are missing from the account library.
   browserWorkToImport(items) {
-    const savedIds = new Set(this.library.map(item => item.id))
+    const savedIds = new Set(this.library.flatMap(item => [item.id, item.importedBrowserItemId]))
     return items.filter(item => !savedIds.has(item.id))
   }
 }
