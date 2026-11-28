@@ -1,3 +1,4 @@
+import { linkedOperands, drawLinked } from './operandDependencies.js'
 import { Fraction } from './fraction.js'
 import { Operand, OperandConstraint, Operator, StyleItem } from './problemElements.js'
 import { SolutionSolver } from './solution.js'
@@ -80,6 +81,12 @@ export class ProblemTemplate {
   get operandItems() {
     return this.canvasItems.flatMap(item => item instanceof Fraction ? [item.numerator, item.denominator] :
       item instanceof Operand ? [item] : [])
+  }
+
+  get visibleOperands() {
+    const blanks = new Set(this.canvasItems.filter(item => item instanceof Fraction && item.answerPart)
+      .map(item => item[item.answerPart].id))
+    return this.operandItems.filter(item => !blanks.has(item.id))
   }
 
   // Updates an operand in place within its parent fraction or on the canvas.
@@ -170,17 +177,18 @@ export class ProblemTemplate {
     const operands = this.operandItems
     if (operands.length < 2) throw new Error('Add at least two operands to the problem canvas.')
     const referenced = SolutionSolver.operandNames(this.rule)
-    const blanks = new Set(this.canvasItems.filter(item => item instanceof Fraction && item.answerPart)
-      .map(item => item[item.answerPart].id))
-    const missing = operands.filter(item => !blanks.has(item.id) && !referenced.has(item.value)).map(item => item.value)
+    const missing = this.visibleOperands.filter(item => !referenced.has(item.value)).map(item => item.value)
     if (missing.length) throw new Error('Expression order is missing ' + missing.join(', ') + '.')
-    return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout))
+    const links = linkedOperands(this.canvasItems)
+    return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout, links))
   }
 
   // Draws operand values and calculates the answer for one problem.
-  generateInstance(operands, layout) {
-    const values = {}
+  generateInstance(operands, layout, links = linkedOperands(operands)) {
+    const values = drawLinked(links)
+    const handled = new Set(links.map(node => node.fraction ?? node.operand))
     for (const item of operands) {
+      if (handled.has(item)) continue
       if (item instanceof Fraction) Object.assign(values, item.generateValues())
       else if (item instanceof Operand) Object.assign(values, { [item.value]: item.regenerate() })
     }
@@ -294,7 +302,10 @@ export class Worksheet {
     const fraction = this.template.canvasItems.find(item => item instanceof Fraction &&
       (item.numerator.value === name || item.denominator.value === name))
     let changes
-    if (fraction) {
+    const links = linkedOperands(this.template.canvasItems)
+    if (links.some(node => node.operand.value === name)) {
+      changes = drawLinked(links, problem.values, { name, input: value })
+    } else if (fraction) {
       changes = fraction.changeValue(problem.values, name, value)
     } else {
       const operand = new Operand({ constraint: operandSettings(this.template, name) })

@@ -58,7 +58,20 @@ export default function ProblemEditorView({ controller }) {
   // Renders controls for an operand's label and generation settings.
   function renderOperandSettings(operand) {
     const { id, value: name, constraint: config } = operand
-    return <div className="operand-settings active-operand"><OperandIdForm key={id + ':' + name} operand={operand} renameOperand={renameOperand}/><div className="operand-header"><strong><span>{name}</span> Operand {name}</strong><select aria-label={`Operand ${name} generation mode`} value={config.mode} onChange={e => updateOperandSettings(id,{ mode:e.target.value })}><option value="random">Random</option><option value="fixed">Manual</option></select></div>{config.mode === 'fixed' ? <label>Value<input type="number" value={config.value} onChange={e => updateOperandSettings(id,{ value:e.target.value })}/></label> : <><div className="input-row"><label>Minimum<input type="number" value={config.min} onChange={e => updateOperandSettings(id,{ min:e.target.value })}/></label><label>Maximum<input type="number" value={config.max} onChange={e => updateOperandSettings(id,{ max:e.target.value })}/></label></div><label>Number constraint<select value={config.multiple} onChange={e => updateOperandSettings(id,{ multiple:Number(e.target.value) })}><option value={1}>Any integer</option><option value={10}>Multiples of 10</option><option value={100}>Multiples of 100</option><option value={5}>Multiples of 5</option><option value={12}>Multiples of 12</option></select></label></>}</div>
+    const sources = design.visibleOperands.filter(item => item.id !== id)
+    function changeMultiple(event) {
+      const option = event.target.value
+      const patch = option.startsWith('operand:')
+        ? { multipleOf: option.slice(8), multiple: 1 }
+        : { multipleOf: null, multiple: Number(option) }
+      updateOperandSettings(id, patch)
+    }
+    return <div className="operand-settings active-operand"><OperandIdForm key={id + ':' + name} operand={operand} renameOperand={renameOperand}/><div className="operand-header"><strong><span>{name}</span> Operand {name}</strong><select aria-label={`Operand ${name} generation mode`} value={config.mode} onChange={e => updateOperandSettings(id,{ mode:e.target.value })}><option value="random">Random</option><option value="fixed">Manual</option></select></div>{config.mode === 'fixed' ? <label>Value<input type="number" value={config.value} onChange={e => updateOperandSettings(id,{ value:e.target.value })}/></label> : <><div className="input-row"><label>Minimum<input type="number" value={config.min} onChange={e => updateOperandSettings(id,{ min:e.target.value })}/></label><label>Maximum<input type="number" value={config.max} onChange={e => updateOperandSettings(id,{ max:e.target.value })}/></label></div><label>Number constraint<select value={config.multipleOf ? 'operand:' + config.multipleOf : config.multiple} onChange={changeMultiple}><option value={1}>Any integer</option><option value={10}>Multiples of 10</option><option value={100}>Multiples of 100</option><option value={5}>Multiples of 5</option><option value={12}>Multiples of 12</option>
+      {config.multipleOf && !sources.some(item => item.id === config.multipleOf) &&
+        <option disabled value={'operand:' + config.multipleOf}>Referenced operand unavailable</option>}
+      <optgroup label="Multiple of another operand">{sources.map(item =>
+        <option key={item.id} value={'operand:' + item.id}>Multiple of {item.value}</option>)}</optgroup>
+    </select></label></>}</div>
   }
   // Shows the settings for the selected canvas object.
   function renderSelectedObjectSettings() {

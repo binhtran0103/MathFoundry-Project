@@ -130,6 +130,7 @@ function validDesign(design) {
 // Checks the shape of an operand's generation settings.
 function validOperand(config) {
   return ['random', 'fixed'].includes(config?.mode) &&
+    (config.multipleOf == null || typeof config.multipleOf === 'string') &&
     ['min', 'max', 'multiple', 'value'].every(key =>
       config[key] == null || typeof config[key] === 'string' || Number.isFinite(config[key]))
 }

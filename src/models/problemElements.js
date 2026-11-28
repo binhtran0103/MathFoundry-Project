@@ -50,8 +50,8 @@ export class ProblemElement {
 // Defines how an operand gets its value.
 export class OperandConstraint {
   // Initializes the fixed value or random range settings.
-  constructor({ mode = 'random', min = 10, max = 99, multiple = 1, value = 24 } = {}) {
-    Object.assign(this, { mode, min, max, multiple, value })
+  constructor({ mode = 'random', min = 10, max = 99, multiple = 1, multipleOf = null, value = 24 } = {}) {
+    Object.assign(this, { mode, min, max, multiple, multipleOf, value })
   }
 
   // Returns a fixed value or draws a valid random multiple.
