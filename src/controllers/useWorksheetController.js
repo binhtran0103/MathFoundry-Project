@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { ProblemTemplate, Worksheet } from '../models/worksheet.js'
 import { Operand, Operator, StyleItem } from '../models/problemElements.js'
 import { User } from '../models/user.js'
-import { examples } from '../models/catalog.js'
+import { catalogDetails, copyCatalogItem, examples, filterCatalog } from '../models/catalog.js'
 import { read, write } from '../models/storage.js'
 import { workspaceRequest } from '../models/workspaceApi.js'
+
+const temporaryDesignKey = 'temporary'
+const savedDesignKey = id => `saved:${id}`
 
 // Manages worksheet editing, navigation, and workspace actions.
 export default function useWorksheetController() {
@@ -12,6 +15,10 @@ export default function useWorksheetController() {
   const [worksheet, setWorksheet] = useState(() => Worksheet.generate(new ProblemTemplate(), 12))
   const [design, setTemplate] = useState(worksheet.template)
   const [title, setTitle] = useState(worksheet.template.name)
+  const [designTitle, setDesignTitle] = useState(worksheet.template.name)
+  const [editorSavedDesign, setEditorSavedDesign] = useState(null)
+  const [temporaryDesign, setTemporaryDesign] = useState(null)
+  const [worksheetDesignKey, setWorksheetDesignKey] = useState('')
   const [count, setCount] = useState(12)
   const [selectedObject, setSelectedObject] = useState('operand-a')
   const [dragPreview, setDragPreview] = useState(null)
@@ -22,24 +29,36 @@ export default function useWorksheetController() {
   const problems = worksheet.problems
   const [answers, setShowAnswers] = useState(false)
   const [guestItems, setGuestItems] = useState(() => read('mf-saved', []))
-  const [legacyPublicItems] = useState(() => read('mf-public', []))
+  const [legacyPublicItems] = useState(() => read('mf-public', []).map(item => ({ ...item, browserArchive: true })))
   const [workspace, setWorkspace] = useState({ profile: null, saved: [], published: [] })
+  const [catalogError, setCatalogError] = useState('')
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const { published } = workspace
   const profile = workspace.profile ? new User(workspace.profile, workspace.saved) : null
   const saved = profile?.library ?? guestItems
+  const savedDesigns = saved.filter(item => item.kind === 'Problem design')
+  const selectedSavedDesign = savedDesigns.find(item => savedDesignKey(item.id) === worksheetDesignKey)
+  const worksheetDesignSelection = (selectedSavedDesign || worksheetDesignKey === temporaryDesignKey) ? worksheetDesignKey : ''
   const importable = profile?.browserWorkToImport(guestItems) ?? []
   const [modal, setModal] = useState(null)
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
   const [grade, setGrade] = useState('All grades')
   const [sort, setSort] = useState('popular')
+  const [category, setCategory] = useState('')
+  const [catalogPreview, setCatalogPreview] = useState(null)
+  const [publication, setPublication] = useState(null)
+  const [editingPublication, setEditingPublication] = useState(null)
+  const activePublication = editingPublication?.kind === (page === 'Design a Problem' ? 'Problem design' : 'Worksheet')
+    ? editingPublication : null
+  const copiedDesignId = useRef(null)
+  const copiedWorksheetId = useRef(null)
+  const printRequest = useRef(null)
   const [tab, setTab] = useState('Worksheets')
   const [error, setError] = useState('')
-  const [publish, setPublish] = useState(false)
-  const [step, setActiveStep] = useState('design')
   const [help, setHelp] = useState(false)
   // Shows a temporary notice.
   function toast(message) { setNotice(message); window.setTimeout(() => setNotice(''), 4500) }
@@ -49,7 +68,10 @@ export default function useWorksheetController() {
     workspaceRequest('workspace', { signal: request.signal })
       .then(setWorkspace)
       .catch(() => {
-        if (!request.signal.aborted) toast('Account storage is unavailable. Reload to reconnect.')
+        if (!request.signal.aborted) {
+          setCatalogError('The public catalog is unavailable.')
+          toast('Account storage is unavailable. Reload to reconnect.')
+        }
       })
       .finally(() => {
         if (!request.signal.aborted) setLoading(false)
@@ -90,24 +112,69 @@ export default function useWorksheetController() {
     setModal('profile')
   }
   // Switches pages and clears the current error and search.
-  function navigate(next) { setPage(next); setError(''); setSearch('') }
+  function navigate(next) {
+    setPage(next)
+    setError('')
+    setSearch('')
+    if (next === 'Explore catalog') refreshCatalog()
+  }
+
+  function refreshCatalog() {
+    return runStorageAction(async () => {
+      setCatalogRefreshing(true)
+      try {
+        setWorkspace(await workspaceRequest('workspace'))
+        setCatalogError('')
+      } finally {
+        setCatalogRefreshing(false)
+      }
+    }, () => setCatalogError('The public catalog is unavailable.'))
+  }
   // Loads a worksheet and resets the editor selection and answer display.
-  function openWorksheet(next, nextTitle) {
+  function openWorksheet(next, nextTitle, savedDesign) {
+    setEditingPublication(null)
+    copiedDesignId.current = null
+    copiedWorksheetId.current = null
     setWorksheet(next)
     setTemplate(next.template)
     setTitle(nextTitle)
+    setDesignTitle(nextTitle)
+    setEditorSavedDesign(savedDesign ? { id: savedDesign.id, template: next.template, title: nextTitle } : null)
+    setWorksheetDesignKey(savedDesign ? savedDesignKey(savedDesign.id) : '')
     setCount(next.problems.length)
     setSelectedObject(next.template.canvasItems.find(item => item instanceof Operand)?.id || '')
     setShowAnswers(false)
   }
 
-  // Opens a library or catalog item in the worksheet workshop.
-  function useTemplate(item) {
+  // Opens a worksheet or catalog template in the worksheet workshop.
+  function openInWorksheetGenerator(item) {
     try {
       const next = profile?.openSavedWork(item.id) || Worksheet.fromItem(item)
-      openWorksheet(next, item.title || item.name)
-      setActiveStep('worksheet')
+      openWorksheet(next, item.title || item.name, savedDesigns.find(entry => entry.id === item.id))
+      setShowAnswers(item.showAnswers === true)
       navigate('Create worksheet')
+    } catch (error) {
+      setError(error.message)
+      toast(error.message)
+    }
+  }
+
+  function openSavedWork(item) {
+    if (item.kind !== 'Problem design') {
+      openInWorksheetGenerator(item)
+      return
+    }
+
+    try {
+      const template = ProblemTemplate.fromItem(item)
+      const nextTitle = item.title || item.name
+      setEditingPublication(null)
+      copiedDesignId.current = null
+      setTemplate(template)
+      setDesignTitle(nextTitle)
+      setEditorSavedDesign({ id: item.id, template, title: nextTitle })
+      setSelectedObject(template.canvasItems.find(element => element instanceof Operand)?.id || '')
+      navigate('Design a Problem')
     } catch (error) {
       setError(error.message)
       toast(error.message)
@@ -120,59 +187,78 @@ export default function useWorksheetController() {
     setError('')
   }
 
-  // Applies design changes to the editor and the matching worksheet.
-  function setDesign(patch) {
-    const next = design.with(patch)
-    setTemplate(next)
-    if (worksheet.template === design) setWorksheet(worksheet.withPresentation(next))
+  // Applies worksheet settings without changing the problem editor.
+  function setWorksheetPresentation(patch) {
+    setWorksheet(current => current.withPresentation(current.template.with(patch)))
   }
 
-  // Renames an operand in the design and its matching worksheet.
+  // Renames an operand in the editor draft.
   function renameOperand(id, input) {
-    if (worksheet.template === design) {
-      const next = worksheet.renameOperand(id, input)
-      setWorksheet(next)
-      setTemplate(next.template)
-    } else {
-      setTemplate(design.renameOperand(id, input))
-    }
+    setTemplate(design.renameOperand(id, input))
     setError('')
   }
 
   // Changes the generation settings for the specified operand.
   function updateOperandSettings(id, patch) {
     setTemplate(current => current.with({
-      canvasItems: current.canvasItems.map(item => item.id === id ? item.withSettings(patch) : item),
+      canvasItems: current.mapOperand(id, operand => operand.withSettings(patch)),
     }))
   }
 
   // Generates problems with the current design and canvas dimensions.
-  function generateWorksheet() {
+  function generateEditorWorksheet() {
     const bounds = canvasRef.current?.getBoundingClientRect()
-    const layout = design.layout(bounds?.width || design.canvasWidth || worksheet.layout.canvasWidth,
-      bounds?.height || worksheet.layout.canvasHeight)
+    const layout = design.layout(bounds?.width, bounds?.height)
     return Worksheet.generate(design, count, layout)
   }
 
-  // Generates a worksheet and opens its preview.
-  function generateFromCanvas() {
+  // Selects a saved design or the last design sent from the editor.
+  function selectWorksheetDesign(key) {
+    const item = savedDesigns.find(entry => savedDesignKey(entry.id) === key)
+    const temporary = key === temporaryDesignKey ? temporaryDesign : null
+    if (!item && !temporary) return
     try {
-      setWorksheet(generateWorksheet())
+      const { template, layout } = item ? Worksheet.fromItem(item) : temporary
+      setWorksheet(Worksheet.generate(template, count, layout))
+      copiedWorksheetId.current = null
+      if (editingPublication?.kind === 'Worksheet') setEditingPublication(null)
+      setWorksheetDesignKey(key)
       setError('')
-      setActiveStep('worksheet')
+    } catch (error) {
+      setError(error.message)
+    }
+  }
+
+  // Generates problems from the source currently in the worksheet preview.
+  function regenerateWorksheet() {
+    try {
+      setWorksheet(Worksheet.generate(worksheet.template, count, worksheet.layout))
+      setError('')
       toast('Worksheet created from your problem layout.')
     } catch (error) {
       setError(error.message)
     }
   }
 
-  // Switches workshop steps and regenerates the preview when needed.
-  function setStep(next) {
-    if (next === 'worksheet' && (worksheet.template !== design || problems.length !== count)) {
-      generateFromCanvas()
-      return
+  // Sends the editor design to the generator using its saved ID when available.
+  function generateFromCanvas() {
+    try {
+      const savedDesign = editorSavedDesign?.template === design && editorSavedDesign.title === designTitle
+        ? savedDesigns.find(item => item.id === editorSavedDesign.id)
+        : undefined
+      const source = savedDesign && Worksheet.fromItem(savedDesign)
+      const next = source ? Worksheet.generate(source.template, count, source.layout) : generateEditorWorksheet()
+      setWorksheet(next)
+      copiedWorksheetId.current = null
+      if (editingPublication?.kind === 'Worksheet') setEditingPublication(null)
+      setTitle(designTitle)
+      setWorksheetDesignKey(savedDesign ? savedDesignKey(savedDesign.id) : temporaryDesignKey)
+      if (!savedDesign) setTemporaryDesign({ template: next.template, layout: next.layout, title: designTitle })
+      navigate('Create worksheet')
+      toast('Worksheet created from your problem layout.')
+    } catch (error) {
+      setError(error.message)
     }
-    setActiveStep(next)
   }
 
   // Edits or rerolls one operand in a worksheet problem.
@@ -185,15 +271,9 @@ export default function useWorksheetController() {
     }
   }
 
-  // Toggles the answer key when a worksheet has answers.
+  // Toggles answer visibility for the current worksheet.
   function setAnswers(show) {
-    try {
-      if (show && worksheet.answerKey.solutions.length === 0) throw new Error('Generate a worksheet to see its answers.')
-      setShowAnswers(show)
-      setError('')
-    } catch (error) {
-      setError(error.message)
-    }
+    setShowAnswers(show)
   }
 
   // Updates the canvas items and applies any additional design changes.
@@ -203,10 +283,10 @@ export default function useWorksheetController() {
   }
 
   // Adds an operand to the canvas and selects it for editing.
-  function addOperand() {
+  function addOperand(type = 'operand') {
     const width = canvasRef.current?.getBoundingClientRect().width
     if (!width) return
-    const next = design.appendOperand(width)
+    const next = design.appendOperand(width, type)
     const { id } = next.canvasItems.at(-1)
     revealElement.current = id
     setTemplate(next)
@@ -214,60 +294,73 @@ export default function useWorksheetController() {
     setError('')
   }
 
+  // Updates the selected fraction’s answer space or generation constraint.
+  function updateFractionSettings(id, patch) {
+    setTemplate(current => current.with({
+      canvasItems: current.canvasItems.map(item => item.id === id ? item.with(patch) : item),
+    }))
+  }
   // Scrolls a newly added operand or operator into view.
   useEffect(() => {
     const id = revealElement.current
     const canvas = canvasRef.current
-    if (!id || !canvas) return
-    revealElement.current = null
-    const item = [...canvas.querySelectorAll('[data-canvas-id]')].find(node => node.dataset.canvasId === id)
-    if (!item) return
-    const viewport = canvas.parentElement
-    const visible = viewport.getBoundingClientRect()
-    const element = item.getBoundingClientRect()
-    if (element.left < visible.left) viewport.scrollLeft += element.left - visible.left - 12
-    if (element.right > visible.right) viewport.scrollLeft += element.right - visible.right + 12
+    if (id && canvas) {
+      revealElement.current = null
+      const item = [...canvas.querySelectorAll('[data-canvas-id]')].find(node => node.dataset.canvasId === id)
+      if (item) {
+        const viewport = canvas.parentElement
+        const visible = viewport.getBoundingClientRect()
+        const element = item.getBoundingClientRect()
+        if (element.left < visible.left) viewport.scrollLeft += element.left - visible.left - 12
+        if (element.right > visible.right) viewport.scrollLeft += element.right - visible.right + 12
+      }
+    }
   }, [design])
   // Checks the drop position and applies a valid canvas change.
   function commitCanvasDrop(payload, clientX, clientY) {
     const canvas = canvasRef.current
-    if (!canvas) return
-    const bounds = canvas.getBoundingClientRect()
-    const [type, paletteValue] = payload.split(':')
-    const value = type === 'operator' ? '+' : paletteValue
-    const replaced = canvasItems.find(item => item.id === value && type === 'move') ||
-      (type === 'style' && canvasItems.find(item => item.type === 'style'))
-    const nodes = [...canvas.querySelectorAll('[data-canvas-id]')]
-    const existing = replaced && nodes.find(node => node.dataset.canvasId === replaced.id)
-    const width = existing?.offsetWidth || ({ answer: 120, bar: 160, style: 108, operator: 48 })[type]
-    const height = existing?.offsetHeight || ({ answer: 56, bar: 4, style: 32, operator: 48 })[type]
-    const px = Math.max(width / 2, Math.min(bounds.width - width / 2, clientX - bounds.left))
-    const py = Math.max(height / 2, Math.min(bounds.height - height / 2, clientY - bounds.top))
-    const collision = nodes.some(node => {
-      if (node.dataset.canvasId === replaced?.id) return false
-      const rect = node.getBoundingClientRect()
-      const dx = Math.abs(px - (rect.left - bounds.left + rect.width / 2))
-      const dy = Math.abs(py - (rect.top - bounds.top + rect.height / 2))
-      return dx < (width + rect.width) / 2 - 1 && dy < (height + rect.height) / 2 - 1
-    })
-    if (collision) {
-      setError('That position overlaps another object. Move it to a clear space.')
-      return
+    let id
+    if (canvas) {
+      const bounds = canvas.getBoundingClientRect()
+      const [type, paletteValue] = payload.split(':')
+      const value = type === 'operator' ? '+' : paletteValue
+      const replaced = canvasItems.find(item => item.id === value && type === 'move') ||
+        (type === 'style' && canvasItems.find(item => item.type === 'style'))
+      const nodes = [...canvas.querySelectorAll('[data-canvas-id]')]
+      const existing = replaced && nodes.find(node => node.dataset.canvasId === replaced.id)
+      const verticalBar = type === 'bar' && value === '|'
+      const width = existing?.offsetWidth || ({ answer: 120, bar: verticalBar ? 4 : 160, style: 108, operator: 48 })[type]
+      const height = existing?.offsetHeight || ({ answer: 56, bar: verticalBar ? 160 : 4, style: 32, operator: 48 })[type]
+      const px = Math.max(width / 2, Math.min(bounds.width - width / 2, clientX - bounds.left))
+      const py = Math.max(height / 2, Math.min(bounds.height - height / 2, clientY - bounds.top))
+      const collision = nodes.some(node => {
+        let overlaps = false
+        if (node.dataset.canvasId !== replaced?.id) {
+          const rect = node.getBoundingClientRect()
+          const dx = Math.abs(px - (rect.left - bounds.left + rect.width / 2))
+          const dy = Math.abs(py - (rect.top - bounds.top + rect.height / 2))
+          overlaps = dx < (width + rect.width) / 2 - 1 && dy < (height + rect.height) / 2 - 1
+        }
+        return overlaps
+      })
+      if (collision) {
+        setError('That position overlaps another object. Move it to a clear space.')
+      } else {
+        const position = { x: px / bounds.width * 100, y: py / bounds.height * 100 }
+        id = replaced?.id || crypto.randomUUID()
+        const geometry = { id, value, ...position }
+        let element
+        if (replaced) element = replaced.with(type === 'move' ? position : { ...position, value })
+        else if (type === 'operator') element = new Operator(geometry)
+        else if (type === 'style') element = new StyleItem(geometry)
+        else element = new StyleItem({ ...geometry, type, width, height })
+
+        const items = replaced ? canvasItems.map(item => item.id === id ? element : item) : [...canvasItems, element]
+        const patch = type === 'operator' ? { operator: value } : type === 'style' ? { style: value } : {}
+        updateElements(items, patch)
+        setSelectedObject(id)
+      }
     }
-
-    const position = { x: px / bounds.width * 100, y: py / bounds.height * 100 }
-    const id = replaced?.id || crypto.randomUUID()
-    const geometry = { id, value, ...position }
-    let element
-    if (replaced) element = replaced.with(type === 'move' ? position : { ...position, value })
-    else if (type === 'operator') element = new Operator(geometry)
-    else if (type === 'style') element = new StyleItem(geometry)
-    else element = new StyleItem({ ...geometry, type, width, height })
-
-    const items = replaced ? canvasItems.map(item => item.id === id ? element : item) : [...canvasItems, element]
-    const patch = type === 'operator' ? { operator: value } : type === 'style' ? { style: value } : {}
-    updateElements(items, patch)
-    setSelectedObject(id)
     return id
   }
 
@@ -275,18 +368,19 @@ export default function useWorksheetController() {
   function addOperator() {
     const bounds = canvasRef.current?.getBoundingClientRect()
     if (!bounds) return
-    const arithmetic = canvasItems.filter(item => item instanceof Operand || item instanceof Operator)
+    const isTerm = item => item?.type === 'operand' || item?.type === 'fraction'
+    const arithmetic = canvasItems.filter(item => isTerm(item) || item instanceof Operator)
       .sort((left, right) => left.x - right.x)
-    const rightIndex = arithmetic.findIndex((item, index) => item instanceof Operand && arithmetic[index - 1] instanceof Operand)
+    const rightIndex = arithmetic.findIndex((item, index) => isTerm(item) && isTerm(arithmetic[index - 1]))
     if (rightIndex === -1) {
       setError('Add an operand to open another gap, or drag the operator to a clear space on the canvas.')
-      return
+    } else {
+      const left = arithmetic[rightIndex - 1]
+      const right = arithmetic[rightIndex]
+      revealElement.current = commitCanvasDrop('operator',
+        bounds.left + (left.x + right.x) * bounds.width / 200,
+        bounds.top + (left.y + right.y) * bounds.height / 200)
     }
-    const left = arithmetic[rightIndex - 1]
-    const right = arithmetic[rightIndex]
-    revealElement.current = commitCanvasDrop('operator',
-      bounds.left + (left.x + right.x) * bounds.width / 200,
-      bounds.top + (left.y + right.y) * bounds.height / 200)
   }
   // Starts dragging an existing canvas object.
   function beginCanvasDrag(event, item) {
@@ -318,16 +412,22 @@ export default function useWorksheetController() {
     const height = dimension === 'height' ? value : selected.height
     const cx = selected.x * bounds.width / 100, cy = selected.y * bounds.height / 100
     const collision = canvasItems.some(item => {
-      if (item.id === selected.id) return false
-      const otherWidth = ['answer','bar'].includes(item.type) ? item.width : item.type === 'operand' ? 72 : item.type === 'operator' ? 48 : 108
-      const otherHeight = ['answer','bar'].includes(item.type) ? item.height : item.type === 'style' ? 32 : 48
-      const dx = Math.abs(cx - item.x * bounds.width / 100)
-      const dy = Math.abs(cy - item.y * bounds.height / 100)
-      return dx < (width + otherWidth) / 2 - 1 && dy < (height + otherHeight) / 2 - 1
+      let overlaps = false
+      if (item.id !== selected.id) {
+        const otherWidth = item.width ?? (item.type === 'operand' ? 72 : item.type === 'operator' ? 48 : 108)
+        const otherHeight = item.height ?? (item.type === 'style' ? 32 : 48)
+        const dx = Math.abs(cx - item.x * bounds.width / 100)
+        const dy = Math.abs(cy - item.y * bounds.height / 100)
+        overlaps = dx < (width + otherWidth) / 2 - 1 && dy < (height + otherHeight) / 2 - 1
+      }
+      return overlaps
     })
-    if (collision) { setError('That answer box size overlaps another object. Make it smaller or move it.'); return }
-    setTemplate(current => current.with({ canvasItems: current.canvasItems.map(item => item.id === selected.id ? item.with({ [dimension]: value }) : item) }))
-    setError('')
+    if (collision) {
+      setError('That size overlaps another object. Make it smaller or move it.')
+    } else {
+      setTemplate(current => current.with({ canvasItems: current.canvasItems.map(item => item.id === selected.id ? item.with({ [dimension]: value }) : item) }))
+      setError('')
+    }
   }
   // Registers pointer listeners for canvas and palette dragging.
   useEffect(() => {
@@ -366,29 +466,139 @@ export default function useWorksheetController() {
       window.removeEventListener('pointercancel', onUp)
     }
   })
-  // Saves the current worksheet or design to the workspace library.
-  function save(kind) {
-    if (!title.trim()) { setError('Give your worksheet a title before saving.'); return }
-    if (publish && /\b(fuck|shit|bitch|asshole)\b/i.test(`${title} ${design.tags}`)) { setError('Please use classroom-appropriate titles and keywords.'); return }
-    let item
+  // Opens a read-only preview from the saved catalog snapshot.
+  function previewCatalogItem(item) {
     try {
-      const next = worksheet.template === design && problems.length === count ? worksheet : generateWorksheet()
-      item = next.toItem({ title: title.trim(), kind })
+      setCatalogPreview({ item, worksheet: Worksheet.fromItem(item) })
+      setModal('catalog-preview')
+      setError('')
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+
+  // Opens an independent draft or generates fresh problems from the catalog design.
+  function openCatalogItem(item, action) {
+    try {
+      const copy = copyCatalogItem(item)
+      const source = Worksheet.fromItem(copy)
+      const isDesign = copy.kind === 'Problem design'
+      const next = action === 'generate' && copy.problems
+        ? Worksheet.generate(source.template, copy.count, source.layout)
+        : source
+      const nextTitle = copy.title || copy.name
+      if (isDesign && (action === 'copy' || action === 'edit-publication')) {
+        setEditingPublication(null)
+        setTemplate(source.template.with({ canvasWidth: source.layout.canvasWidth || source.template.canvasWidth }))
+        setDesignTitle(nextTitle)
+        setEditorSavedDesign(null)
+        setSelectedObject(source.template.canvasItems.find(element => element instanceof Operand)?.id || '')
+        copiedDesignId.current = copy.id
+        navigate('Design a Problem')
+      } else {
+        openWorksheet(next, nextTitle)
+        copiedWorksheetId.current = copy.id
+        if (isDesign) {
+          setTemporaryDesign({ template: next.template, layout: next.layout, title: nextTitle })
+          setWorksheetDesignKey(temporaryDesignKey)
+        }
+        setShowAnswers(copy.showAnswers === true)
+        navigate('Create worksheet')
+      }
+      if (action === 'edit-publication') setEditingPublication(item)
+      setModal(null)
+      if (action === 'print') {
+        window.cancelAnimationFrame(printRequest.current)
+        printRequest.current = window.requestAnimationFrame(() => window.print())
+      }
     } catch (error) {
       setError(error.message)
-      return
+      toast(error.message)
     }
-    return runStorageAction(async () => {
-      if (profile) {
-        setWorkspace(await accountRequest('library', { method: 'POST', body: { item, publish } }))
+  }
+
+  function openPublication(item = null) {
+    setPublication(item ? { item } : activePublication ? { item: activePublication, replace: true } : null)
+    setError('')
+    setModal(profile ? 'publish' : 'profile')
+  }
+
+  function submitPublication(form) {
+    try {
+      const details = catalogDetails(Object.fromEntries(new FormData(form)))
+      if (publication && !publication.replace) {
+        runStorageAction(async () => {
+          const nextWorkspace = await accountRequest(`catalog/${publication.item.publicationId}`, { method: 'PATCH', body: details })
+          setWorkspace(nextWorkspace)
+          if (editingPublication?.id === publication.item.id) {
+            setEditingPublication(nextWorkspace.published.find(item => item.id === publication.item.id))
+          }
+          setModal(null)
+          toast('Catalog listing updated.')
+        })
       } else {
-        if (publish) throw new Error('Sign in to publish to the catalog.')
-        updateGuestLibrary([item, ...guestItems])
+        save(page === 'Design a Problem' ? 'Problem design' : 'Worksheet', details, publication?.item)
       }
-      setModal(null)
-      setPublish(false)
-      toast(`${kind} saved${publish ? ' and published to the catalog' : ' to your library'}.`)
-    })
+    } catch (error) {
+      setError(error.message)
+    }
+  }
+
+  function unpublish(item) {
+    return runStorageAction(async () => {
+      setWorkspace(await accountRequest(`catalog/${item.publicationId}`, { method: 'DELETE' }))
+      if (editingPublication?.id === item.id) setEditingPublication(null)
+      toast('Removed from the public catalog.')
+    }, toast)
+  }
+
+  // Saves the current work, optionally publishing a separate public snapshot.
+  function save(kind, details, replacement) {
+    const inEditor = page === 'Design a Problem'
+    const workTitle = details?.title || (inEditor ? designTitle : title).trim()
+    const copyId = inEditor && kind === 'Problem design' ? copiedDesignId
+      : !inEditor && kind === 'Worksheet' ? copiedWorksheetId : null
+    let request
+    if (!workTitle) {
+      setError('Enter a title before saving.')
+    } else {
+      try {
+        const next = inEditor ? generateEditorWorksheet() : (details || problems.length === count)
+          ? worksheet : Worksheet.generate(worksheet.template, count, worksheet.layout)
+        const item = next.toItem({ title: workTitle, kind })
+        if (kind === 'Worksheet') item.showAnswers = !inEditor && answers
+        if (details) Object.assign(item, details)
+        else if (copyId?.current) item.id = copyId.current
+        request = runStorageAction(async () => {
+          if (profile && replacement) {
+            item.id = replacement.publicationId
+            const nextWorkspace = await accountRequest(`catalog/${item.id}`, { method: 'PATCH', body: { ...details, item } })
+            setWorkspace(nextWorkspace)
+            setEditingPublication(nextWorkspace.published.find(entry => entry.publicationId === item.id))
+            setCatalogError('')
+          } else if (profile) {
+            setWorkspace(await accountRequest('library', { method: 'POST', body: { item, publish: Boolean(details) } }))
+            setCatalogError('')
+          } else {
+            if (details) throw new Error('Sign in to publish to the catalog.')
+            updateGuestLibrary([item, ...guestItems])
+          }
+          if (!details) {
+            if (copyId) copyId.current = null
+            if (inEditor && kind === 'Problem design') {
+              setEditorSavedDesign({ id: item.id, template: design, title: designTitle })
+            }
+          }
+          setModal(null)
+          const message = replacement ? 'Catalog publication updated.' : details
+            ? `${kind} published to the catalog.` : `${kind} saved to your library.`
+          toast(message)
+        })
+      } catch (error) {
+        setError(error.message)
+      }
+    }
+    return request
   }
   // Removes an item from the current library.
   function remove(id) {
@@ -401,7 +611,8 @@ export default function useWorksheetController() {
       toast('Removed from your library.')
     }, toast)
   }
-  const catalog = [...published, ...legacyPublicItems, ...examples].filter(item => `${item.name} ${item.tags} ${item.grade}`.toLowerCase().includes(search.toLowerCase()) && (grade === 'All grades' || item.grade === grade) && (tab === 'Worksheets' ? item.kind !== 'Problem design' : item.kind !== 'Worksheet')).sort((a,b) => sort === 'popular' ? b.popularity-a.popularity : a.name.localeCompare(b.name))
+  const ownPublications = published.filter(item => item.publicationId)
+  const catalog = filterCatalog([...published, ...legacyPublicItems, ...examples], { search, category, grade, tab, sort })
   // Signs in or registers an account and loads its workspace.
   function authenticate(form, register) {
     const body = Object.fromEntries(new FormData(form))
@@ -417,8 +628,7 @@ export default function useWorksheetController() {
       setWorkspace(await accountRequest('logout', { method: 'POST' }))
       const initial = Worksheet.generate(new ProblemTemplate(), 12)
       openWorksheet(initial, initial.template.name)
-      setPublish(false)
-      setActiveStep('design')
+      setTemporaryDesign(null)
       setModal(null)
       navigate('Overview')
       toast('Signed out.')
@@ -439,6 +649,14 @@ export default function useWorksheetController() {
     if (selectedObject === id) setSelectedObject('')
   }
   return {
-    page, design, setDesign, title, setTitle, count, setCount, problems, answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, step, setStep, help, setHelp, toast, navigate, useTemplate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
+    page, design, designTitle, setDesignTitle, title, setTitle, count, setCount, problems,
+    openSavedWork, useTemplate: openInWorksheetGenerator,
+    worksheetTemplate: worksheet.template, setWorksheetPresentation, regenerateWorksheet,
+    worksheetDesignSelection, selectWorksheetDesign,
+    category, setCategory, catalogError, catalogLoading: loading || catalogRefreshing, refreshCatalog, ownPublications,
+    catalogPreview, previewCatalogItem, openCatalogItem, publication, activePublication, openPublication, submitPublication, unpublish,
+    savedDesignOptions: savedDesigns.map(item => ({ value: savedDesignKey(item.id), label: item.title || item.name })),
+    temporaryDesignOption: temporaryDesign && { value: temporaryDesignKey, label: temporaryDesign.title.trim() || 'Untitled problem' },
+    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }

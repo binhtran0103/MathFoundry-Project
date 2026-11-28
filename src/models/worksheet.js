@@ -1,3 +1,5 @@
+import { linkedOperands, drawLinked } from './operandDependencies.js'
+import { Fraction } from './fraction.js'
 import { Operand, OperandConstraint, Operator, StyleItem } from './problemElements.js'
 import { SolutionSolver } from './solution.js'
 
@@ -17,10 +19,14 @@ export const initialDesign = {
 
 // Looks up an operand's generation settings in current or legacy design data.
 export function operandSettings(design, name) {
-  const constraint = design.canvasItems?.find(item => item.type === 'operand' && item.value === name)?.constraint
-  if (constraint) return constraint
-  if (design.operands && Object.hasOwn(design.operands, name)) return design.operands[name]
-  return name === 'B' ? design.b || design.a : design.a
+  const constraint = (design.operandItems ?? design.canvasItems)?.find(item => item.type === 'operand' && item.value === name)?.constraint
+  let settings = constraint
+  if (!settings) {
+    settings = design.operands && Object.hasOwn(design.operands, name)
+      ? design.operands[name]
+      : (name === 'B' && design.b) || design.a
+  }
+  return settings
 }
 
 // Creates the starting canvas elements for an operator.
@@ -34,9 +40,17 @@ function defaultElements(operator) {
 
 // Restores a saved canvas item as its corresponding model.
 function makeElement(item, design) {
-  if (item.type === 'operand') return new Operand({ ...item, constraint: item.constraint || operandSettings(design, item.value) })
-  if (item.type === 'operator') return new Operator(item)
-  return new StyleItem(item)
+  let element
+  if (item.type === 'operand') {
+    element = new Operand({ ...item, constraint: item.constraint || operandSettings(design, item.value) })
+  } else if (item.type === 'fraction') {
+    element = new Fraction(item)
+  } else if (item.type === 'operator') {
+    element = new Operator(item)
+  } else {
+    element = new StyleItem(item)
+  }
+  return element
 }
 
 // Converts an operand position into an alphabetical label.
@@ -57,10 +71,36 @@ export class ProblemTemplate {
     const { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber } = design
     Object.assign(this, { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber })
     this.canvasItems = (canvasItems || defaultElements(design.operator || '+'))
-      .map(item => item instanceof Operand || item instanceof Operator || item instanceof StyleItem
+      .map(item => item instanceof Operand || item instanceof Operator || item instanceof StyleItem || item instanceof Fraction
         ? item
         : makeElement(item, { a, b, operands }))
     this.expressionEdited = design.expressionEdited ?? (design.rule !== this.layoutExpression())
+  }
+
+  // Includes both labels of a fraction in operand lookups and expression validation.
+  get operandItems() {
+    return this.canvasItems.flatMap(item => item instanceof Fraction ? [item.numerator, item.denominator] :
+      item instanceof Operand ? [item] : [])
+  }
+
+  get visibleOperands() {
+    const blanks = new Set(this.canvasItems.filter(item => item instanceof Fraction && item.answerPart)
+      .map(item => item[item.answerPart].id))
+    return this.operandItems.filter(item => !blanks.has(item.id))
+  }
+
+  // Updates an operand in place within its parent fraction or on the canvas.
+  mapOperand(id, update) {
+    return this.canvasItems.map(item => {
+      let next = item
+      if (item instanceof Fraction) {
+        const role = ['numerator', 'denominator'].find(key => item[key].id === id)
+        if (role) next = item.with({ [role]: update(item[role]) })
+      } else if (item instanceof Operand && item.id === id) {
+        next = update(item)
+      }
+      return next
+    })
   }
 
   // Copies the template with the supplied changes.
@@ -70,9 +110,9 @@ export class ProblemTemplate {
 
   // Builds an expression from operands and operators in canvas order.
   layoutExpression(elements = this.canvasItems) {
-    return elements.filter(item => item instanceof Operand || item instanceof Operator)
+    return elements.filter(item => item instanceof Operand || item instanceof Operator || item instanceof Fraction)
       .sort((left, right) => left.x - right.x)
-      .map(item => item.value).join(' ')
+      .map(item => item instanceof Fraction ? item.expression : item.value).join(' ')
   }
 
   // Updates canvas elements and refreshes the automatic expression.
@@ -82,40 +122,48 @@ export class ProblemTemplate {
 
   // Validates a new operand label and updates the template expression.
   renameOperand(id, input) {
-    const operand = this.canvasItems.find(item => item instanceof Operand && item.id === id)
+    const operand = this.operandItems.find(item => item.id === id)
     if (!operand) throw new Error('Select an operand to edit its ID.')
     const name = input.trim()
     if (!/^[A-Z][A-Z0-9]*$/i.test(name)) throw new Error('Start with a letter and use only letters and digits.')
     const next = name.toUpperCase()
-    if (next === operand.value) return this
-    if (this.canvasItems.some(item => item instanceof Operand && item.value === next)) {
-      throw new Error('That operand ID is already in use.')
+    let template = this
+    if (next !== operand.value) {
+      if (this.operandItems.some(item => item.value === next)) {
+        throw new Error('That operand ID is already in use.')
+      }
+      template = this.with({
+        canvasItems: this.mapOperand(id, item => item.with({ value: next })),
+        rule: SolutionSolver.renameOperand(this.rule, operand.value, next),
+      })
     }
-    return this.with({
-      canvasItems: this.canvasItems.map(item => item === operand ? operand.with({ value: next }) : item),
-      rule: SolutionSolver.renameOperand(this.rule, operand.value, next),
-    })
+    return template
   }
 
   // Adds an operand with an unused label and expands the canvas if needed.
-  appendOperand(width) {
-    const used = new Set(this.canvasItems.filter(item => item instanceof Operand).map(item => item.value))
+  appendOperand(width, type = 'operand') {
+    const used = new Set(this.operandItems.map(item => item.value))
     let position = this.nextOperandNumber || 1
-    while (used.has(operandLabel(position))) position++
+    function makeOperand() {
+      while (used.has(operandLabel(position))) position++
+      return new Operand({ id: crypto.randomUUID(), value: operandLabel(position++) })
+    }
+    const operand = makeOperand()
+    const element = type === 'fraction'
+      ? new Fraction({ id: crypto.randomUUID(), numerator: operand, denominator: makeOperand() })
+      : operand
     const rightEdge = this.canvasItems.reduce((right, item) => {
       const itemWidth = item.width ?? (item instanceof Operand ? 72 : item instanceof Operator ? 48 : 108)
       return Math.max(right, item.x * width / 100 + itemWidth / 2)
     }, 0)
     const center = rightEdge + 120
-    const nextWidth = Math.max(width, Math.ceil(center + 52))
+    const nextWidth = Math.max(width, Math.ceil(center + (element.width ?? 72) / 2 + 16))
     const existing = nextWidth === width ? this.canvasItems :
       this.canvasItems.map(item => item.with({ x: item.x * width / nextWidth }))
-    const operand = new Operand({
-      id: crypto.randomUUID(), value: operandLabel(position), x: center / nextWidth * 100, y: 50,
-    })
-    return this.withElements([...existing, operand]).with({
+    const placed = element.with({ x: center / nextWidth * 100, y: 50 })
+    return this.withElements([...existing, placed]).with({
       canvasWidth: nextWidth === width ? this.canvasWidth : nextWidth,
-      nextOperandNumber: position + 1,
+      nextOperandNumber: position,
     })
   }
 
@@ -126,17 +174,24 @@ export class ProblemTemplate {
 
   // Validates the operands and generates the requested number of problems.
   generateInstances(count, layout = this.layout()) {
-    const operands = this.canvasItems.filter(item => item instanceof Operand)
+    const operands = this.operandItems
     if (operands.length < 2) throw new Error('Add at least two operands to the problem canvas.')
     const referenced = SolutionSolver.operandNames(this.rule)
-    const missing = operands.filter(item => !referenced.has(item.value)).map(item => item.value)
+    const missing = this.visibleOperands.filter(item => !referenced.has(item.value)).map(item => item.value)
     if (missing.length) throw new Error('Expression order is missing ' + missing.join(', ') + '.')
-    return Array.from({ length: count }, () => this.generateInstance(operands, layout))
+    const links = linkedOperands(this.canvasItems)
+    return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout, links))
   }
 
   // Draws operand values and calculates the answer for one problem.
-  generateInstance(operands, layout) {
-    const values = Object.fromEntries(operands.map(operand => [operand.value, operand.regenerate()]))
+  generateInstance(operands, layout, links = linkedOperands(operands)) {
+    const values = drawLinked(links)
+    const handled = new Set(links.map(node => node.fraction ?? node.operand))
+    for (const item of operands) {
+      if (handled.has(item)) continue
+      if (item instanceof Fraction) Object.assign(values, item.generateValues())
+      else if (item instanceof Operand) Object.assign(values, { [item.value]: item.regenerate() })
+    }
     const problem = new ProblemInstance({ values }, this.rule, layout)
     return problem.withAnswer()
   }
@@ -144,6 +199,11 @@ export class ProblemTemplate {
   // Returns the versioned data used to save a template.
   toJSON() {
     return { ...this, version: 2 }
+  }
+
+  // Restores a stored design or builds one from older item metadata.
+  static fromItem(item) {
+    return item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
   }
 
   // Creates a template with operand settings suited to the catalog item.
@@ -169,7 +229,7 @@ export class ProblemInstance {
   // Initializes a problem using saved values and any default layout or rule.
   constructor({ values, a, b, answer, expression, layout }, rule, defaultLayout) {
     this.values = values || { A: a, B: b }
-    this.expression = expression || rule
+    this.expression = expression ?? rule
     this.answer = answer
     this.layout = layout || defaultLayout
   }
@@ -179,18 +239,29 @@ export class ProblemInstance {
     return SolutionSolver.solve(this.expression, this.values)
   }
 
+  // Leaves an unavailable answer blank without affecting other problems.
+  solveOrBlank() {
+    let answer
+    try {
+      answer = this.solve()
+    } catch {
+      answer = null
+    }
+    return answer
+  }
+
   // Copies the problem and calculates its answer.
   withAnswer(values = this.values) {
     const instance = new ProblemInstance({ ...this, values })
-    instance.answer = instance.solve()
+    instance.answer = instance.solveOrBlank()
     return instance
   }
 
   // Formats the problem for storage and omits shared defaults.
   toRecord(defaultLayout, defaultRule) {
-    const { values, answer, layout, expression } = this
+    const { values, layout, expression } = this
     return {
-      values, answer,
+      values, answer: this.solve(),
       ...(layout !== defaultLayout && { layout }),
       ...(expression !== defaultRule && { expression }),
     }
@@ -213,11 +284,16 @@ export class Worksheet {
 
   // Restores a saved worksheet or generates one from a catalog item.
   static fromItem(item) {
-    const template = item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+    const template = ProblemTemplate.fromItem(item)
     const layout = Array.isArray(item.layout) ? item.layout : { ...template.layout(), ...item.layout }
-    if (!item.problems) return Worksheet.generate(template, item.count, layout)
-    const problems = item.problems.map(problem => new ProblemInstance(problem, template.rule, layout))
-    return new Worksheet(template, problems, layout)
+    let worksheet
+    if (item.problems) {
+      const problems = item.problems.map(problem => new ProblemInstance(problem, template.rule, layout))
+      worksheet = new Worksheet(template, problems, layout)
+    } else {
+      worksheet = Worksheet.generate(template, item.count, layout)
+    }
+    return worksheet
   }
 
   // Builds the answer key from the worksheet's problems.
@@ -228,11 +304,21 @@ export class Worksheet {
   // Edits or rerolls an operand and recalculates the affected answer.
   changeOperand(index, name, value) {
     const problem = this.problems[index]
-    const operand = this.template.canvasItems.find(item => item instanceof Operand && item.value === name)
-    const settings = operand || new Operand({ constraint: operandSettings(this.template, name) })
-    const nextValue = value === undefined ? settings.regenerate(problem.values[name]) : Number(value)
+    const fraction = this.template.canvasItems.find(item => item instanceof Fraction &&
+      (item.numerator.value === name || item.denominator.value === name))
+    let changes
+    const links = linkedOperands(this.template.canvasItems)
+    if (links.some(node => node.operand.value === name)) {
+      changes = drawLinked(links, problem.values, { name, input: value })
+    } else if (fraction) {
+      changes = fraction.changeValue(problem.values, name, value)
+    } else {
+      const operand = new Operand({ constraint: operandSettings(this.template, name) })
+      const nextValue = value === undefined ? operand.regenerate(problem.values[name]) : value === '' ? null : Number(value)
+      changes = { [name]: nextValue }
+    }
     const problems = [...this.problems]
-    problems[index] = problem.withAnswer({ ...problem.values, [name]: nextValue })
+    problems[index] = problem.withAnswer({ ...problem.values, ...changes })
     return new Worksheet(this.template, problems, this.layout)
   }
 
@@ -244,38 +330,43 @@ export class Worksheet {
   // Updates the operand label across the template, problems, and layouts.
   renameOperand(id, input) {
     const template = this.template.renameOperand(id, input)
-    if (template === this.template) return this
-    const previous = this.template.canvasItems.find(item => item.id === id).value
-    const next = template.canvasItems.find(item => item.id === id).value
-    const layouts = new Map()
-    // Updates an operand label in a layout and reuses the result for shared layouts.
-    const renameLayout = layout => {
-      if (layouts.has(layout)) return layouts.get(layout)
-      const items = Array.isArray(layout) ? layout : layout.items
-      const renamed = items === this.template.canvasItems ? template.canvasItems : items?.map(item =>
-        item.type === 'operand' && item.value === previous ? { ...item, value: next } : item)
-      const result = Array.isArray(layout) ? renamed : { ...layout, items: renamed }
-      layouts.set(layout, result)
-      return result
-    }
-    const problems = this.problems.map(problem => {
-      const values = { ...problem.values }
-      if (Object.hasOwn(values, previous)) {
-        values[next] = values[previous]
-        delete values[previous]
+    let worksheet = this
+    if (template !== this.template) {
+      const previous = this.template.operandItems.find(item => item.id === id).value
+      const next = template.operandItems.find(item => item.id === id).value
+      const layouts = new Map()
+      // Updates an operand label in a layout and reuses the result for shared layouts.
+      const renameLayout = layout => {
+        if (!layouts.has(layout)) {
+          const items = Array.isArray(layout) ? layout : layout.items
+          const renamed = items === this.template.canvasItems ? template.canvasItems : items?.map(item =>
+            item.type === 'fraction' ? { ...item,
+              numerator: item.numerator.value === previous ? { ...item.numerator, value: next } : item.numerator,
+              denominator: item.denominator.value === previous ? { ...item.denominator, value: next } : item.denominator,
+            } : item.type === 'operand' && item.value === previous ? { ...item, value: next } : item)
+          layouts.set(layout, Array.isArray(layout) ? renamed : { ...layout, items: renamed })
+        }
+        return layouts.get(layout)
       }
-      return new ProblemInstance({
-        ...problem, values, layout: renameLayout(problem.layout),
-        expression: SolutionSolver.renameOperand(problem.expression, previous, next),
+      const problems = this.problems.map(problem => {
+        const values = { ...problem.values }
+        if (Object.hasOwn(values, previous)) {
+          values[next] = values[previous]
+          delete values[previous]
+        }
+        return new ProblemInstance({
+          ...problem, values, layout: renameLayout(problem.layout),
+          expression: SolutionSolver.renameOperand(problem.expression, previous, next),
+        })
       })
-    })
-    return new Worksheet(template, problems, renameLayout(this.layout))
+      worksheet = new Worksheet(template, problems, renameLayout(this.layout))
+    }
+    return worksheet
   }
 
   // Validates the problems and builds a record for the library.
   toItem({ title, kind }) {
     const { template, problems, layout } = this
-    for (const problem of problems) problem.solve()
     const { grade, tags, operator } = template
     const { canvasWidth, canvasHeight, items } = layout
     const sharedLayout = items === template.canvasItems

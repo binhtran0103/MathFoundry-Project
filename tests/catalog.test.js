@@ -1,0 +1,160 @@
+import assert from 'node:assert/strict'
+import { Buffer } from 'node:buffer'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import test from 'node:test'
+import { createApi } from '../server/api.js'
+import { catalogDetails, copyCatalogItem, filterCatalog } from '../src/models/catalog.js'
+import { initialDesign, ProblemTemplate, Worksheet } from '../src/models/worksheet.js'
+
+const credentials = { password: 'classroom-secret-123' }
+const details = { title: 'Order of operations', description: 'Practice with parentheses.', category: 'Mixed operations' }
+
+// Exercise the HTTP middleware without opening a listening socket.
+function request(api, path, { method = 'GET', body, account, accountId } = {}) {
+  const input = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : [])
+  Object.assign(input, {
+    method, url: `/api/${path}`, socket: { remoteAddress: '127.0.0.1' },
+    headers: {
+      ...(body && { 'content-type': 'application/json' }),
+      ...(account && { cookie: account.headers['Set-Cookie'].split(';')[0] }),
+      ...((accountId || account) && { 'x-mathfoundry-account': accountId || account.data.profile.id }),
+    },
+  })
+  return new Promise((resolve, reject) => {
+    const response = {
+      headers: {},
+      setHeader(name, value) { this.headers[name] = value },
+      writeHead(status, headers) {
+        this.status = status
+        Object.assign(this.headers, headers)
+      },
+      end(data) { resolve({ status: this.status, headers: this.headers, data: JSON.parse(data) }) },
+    }
+    api.middleware(input, response, () => reject(new Error(`Missing API route for ${path}`)))
+  })
+}
+
+test('publication metadata is trimmed and validated', () => {
+  assert.deepEqual(catalogDetails({ ...details, title: '  Order of operations  ' }), details)
+  assert.throws(() => catalogDetails({ ...details, title: ' ' }), /title/)
+  assert.throws(() => catalogDetails({ ...details, description: ' '.repeat(3) }), /description/)
+  assert.throws(() => catalogDetails({ ...details, category: 'Unlisted' }), /category/)
+})
+
+test('catalog search combines keywords, category, grade, and content type', () => {
+  const problem = { kind: 'Problem design', ...details, tags: 'precedence', grade: 'Grade 4' }
+  const worksheet = { ...problem, kind: 'Worksheet', title: 'Mixed practice' }
+  const items = [problem, worksheet]
+  const filters = { search: '  PRECEDENCE ', category: 'Mixed operations', grade: 'Grade 4', tab: 'Problem designs' }
+  assert.deepEqual(filterCatalog(items, filters), [problem])
+  assert.deepEqual(filterCatalog(items, { ...filters, tab: 'Worksheets', search: 'mixed practice' }), [worksheet])
+  assert.deepEqual(filterCatalog(items, { ...filters, category: 'Addition' }), [])
+})
+
+test('catalog snapshots persist, remain editable only by their owner, and support independent copies', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-catalog-'))
+  const path = join(directory, 'catalog.sqlite')
+  let api = createApi(path)
+  try {
+    const owner = await request(api, 'register', { method: 'POST', body: { ...credentials, name: 'Ms. Silva', email: 'silva@example.test' } })
+    const viewer = await request(api, 'register', { method: 'POST', body: { ...credentials, name: 'Mr. Lee', email: 'lee@example.test' } })
+    assert.equal(owner.status, 201)
+    assert.equal(viewer.status, 201)
+
+    const template = new ProblemTemplate({
+      ...initialDesign, rule: '(A + B) * 2', operandFont: 'serif',
+      a: { mode: 'fixed', value: 3 }, b: { mode: 'fixed', value: 5 },
+    })
+    const sheet = Worksheet.generate(template, 2).changeOperand(0, 'A', 10)
+    const problem = { ...sheet.toItem({ ...details, kind: 'Problem design' }), ...details }
+    const worksheet = { ...sheet.toItem({ ...details, kind: 'Worksheet' }), ...details, showAnswers: true }
+    const publish = item => request(api, 'library', { method: 'POST', account: owner, body: { item, publish: true } })
+    assert.equal((await publish({ ...problem, description: '' })).status, 400)
+    assert.equal((await publish(problem)).status, 200)
+    const publication = await publish(worksheet)
+    assert.equal(publication.status, 200)
+    assert.equal(publication.data.published.find(item => item.kind === 'Worksheet').publicationId, worksheet.id)
+
+    api.close()
+    api = createApi(path)
+
+    const guest = await request(api, 'workspace')
+    assert.equal(guest.data.profile, null)
+    assert.deepEqual(new Set(guest.data.published.map(item => item.kind)), new Set(['Worksheet', 'Problem design']))
+    const publicWorksheet = guest.data.published.find(item => item.kind === 'Worksheet')
+    assert.equal(publicWorksheet.creator, 'Ms. Silva')
+    assert.equal(publicWorksheet.category, details.category)
+    assert.equal(publicWorksheet.description, details.description)
+    assert.ok(Number.isFinite(Date.parse(publicWorksheet.publishedAt)))
+    assert.equal(publicWorksheet.publicationId, undefined)
+    assert.equal(publicWorksheet.showAnswers, true)
+
+    const publicProblem = guest.data.published.find(item => item.kind === 'Problem design')
+    const copiedProblem = Worksheet.fromItem(copyCatalogItem(publicProblem))
+    const generated = Worksheet.generate(copiedProblem.template, 2, copiedProblem.layout)
+    assert.deepEqual(generated.answerKey.solutions, [16, 16])
+    assert.equal(copiedProblem.template.rule, '(A + B) * 2')
+    assert.deepEqual(copiedProblem.template.toJSON().canvasItems, Worksheet.fromItem(problem).template.toJSON().canvasItems)
+
+    const copy = copyCatalogItem(publicWorksheet)
+    assert.notEqual(copy.id, publicWorksheet.id)
+    assert.notEqual(copy.id, worksheet.id)
+    assert.notEqual(copy.id, copyCatalogItem(publicWorksheet).id)
+    assert.notEqual(copy.design.canvasItems, publicWorksheet.design.canvasItems)
+    const draft = Worksheet.fromItem(copy)
+    assert.equal(draft.template.operandFont, 'serif')
+    assert.deepEqual(draft.answerKey.solutions, [30, 16])
+    const edited = draft.changeOperand(0, 'A', 15)
+    assert.deepEqual(edited.answerKey.solutions, [40, 16])
+    const savedCopy = { ...edited.toItem({ title: 'My worksheet', kind: 'Worksheet' }), id: copy.id }
+    const save = await request(api, 'library', { method: 'POST', account: viewer, body: { item: savedCopy } })
+    assert.equal(save.status, 200)
+    assert.equal(save.data.saved[0].id, copy.id)
+    assert.equal(save.data.published.find(item => item.id === publicWorksheet.id).problems[0].values.A, 10)
+
+    const route = `catalog/${worksheet.id}`
+    const update = { ...details, title: 'Updated title' }
+    assert.equal((await request(api, route, { method: 'DELETE' })).status, 401)
+    assert.equal((await request(api, route, { method: 'DELETE', account: viewer })).status, 404)
+    assert.equal((await request(api, route, { method: 'PATCH', account: viewer, body: update })).status, 404)
+    assert.equal((await request(api, route, { method: 'PATCH', account: viewer, accountId: owner.data.profile.id, body: update })).status, 409)
+    const revised = await request(api, route, { method: 'PATCH', account: owner, body: update })
+    assert.equal(revised.status, 200)
+    assert.equal(revised.data.published.find(item => item.publicationId === worksheet.id).title, update.title)
+    const updatedItem = { ...savedCopy, id: worksheet.id }
+    const replace = account => request(api, route, { method: 'PATCH', account, body: { ...update, item: updatedItem } })
+    assert.equal((await replace(viewer)).status, 404)
+    const replaced = await replace(owner)
+    assert.equal(replaced.status, 200)
+    const updatedSnapshot = replaced.data.published.find(item => item.id === publicWorksheet.id)
+    assert.equal(updatedSnapshot.publishedAt, publicWorksheet.publishedAt)
+    assert.equal(updatedSnapshot.problems[0].values.A, 15)
+    const removed = await request(api, route, { method: 'DELETE', account: owner })
+    assert.equal(removed.status, 200)
+    assert.ok(removed.data.saved.some(item => item.id === worksheet.id))
+    const after = await request(api, 'workspace', { account: viewer })
+    assert.deepEqual(after.data.published.map(item => item.kind), ['Problem design'])
+    assert.equal(after.data.saved[0].problems[0].values.A, 15)
+
+    const fractionDesign = new ProblemTemplate().withElements([]).appendOperand(700, 'fraction')
+      .with({ rule: 'A / B = 0.5', expressionEdited: true })
+    const fractionSheet = Worksheet.generate(fractionDesign, 1)
+      .changeOperand(0, 'B', 4).changeOperand(0, 'A', 3)
+    const fractionItem = {
+      ...fractionSheet.toItem({ title: 'Fraction equality', kind: 'Worksheet' }),
+      description: details.description, category: details.category, showAnswers: true,
+    }
+    assert.equal((await publish(fractionItem)).status, 200)
+    const fractionListing = (await request(api, 'workspace')).data.published.find(item => item.title === fractionItem.title)
+    const fractionCopy = Worksheet.fromItem(copyCatalogItem(fractionListing))
+    assert.equal(fractionCopy.template.canvasItems[0].type, 'fraction')
+    assert.equal(fractionCopy.answerKey.answerAt(0), false)
+    assert.equal(fractionCopy.changeOperand(0, 'A', 2).answerKey.answerAt(0), true)
+  } finally {
+    api.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})

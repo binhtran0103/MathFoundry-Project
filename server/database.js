@@ -61,7 +61,11 @@ export function openWorkspaceStore(path) {
   const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?')
   const deleteExpired = db.prepare('DELETE FROM sessions WHERE expires_at <= ?')
   const listItems = db.prepare('SELECT payload FROM library_items WHERE user_id = ? AND in_library = 1 ORDER BY created_at DESC, rowid DESC')
-  const listPublic = db.prepare('SELECT user_id, item_id, payload FROM library_items WHERE published = 1 ORDER BY created_at DESC, rowid DESC')
+  const listPublic = db.prepare(`
+    SELECT user_id, item_id, payload, created_at, users.name AS creator
+    FROM library_items JOIN users ON users.id = library_items.user_id
+    WHERE published = 1 ORDER BY created_at DESC, library_items.rowid DESC
+  `)
   const insertItem = db.prepare(`
     INSERT INTO library_items (user_id, item_id, payload, published, created_at)
     SELECT :userId, :itemId, :payload, :published, :createdAt
@@ -72,6 +76,10 @@ export function openWorkspaceStore(path) {
   `)
   const removeItem = db.prepare('DELETE FROM library_items WHERE user_id = ? AND item_id = ? AND published = 0')
   const hideItem = db.prepare('UPDATE library_items SET in_library = 0 WHERE user_id = ? AND item_id = ? AND published = 1')
+  const getPublication = db.prepare('SELECT payload FROM library_items WHERE user_id = ? AND item_id = ? AND published = 1')
+  const updatePublication = db.prepare('UPDATE library_items SET payload = ? WHERE user_id = ? AND item_id = ? AND published = 1')
+  const removeHiddenPublication = db.prepare('DELETE FROM library_items WHERE user_id = ? AND item_id = ? AND published = 1 AND in_library = 0')
+  const unpublishItem = db.prepare('UPDATE library_items SET published = 0 WHERE user_id = ? AND item_id = ? AND published = 1')
 
   return {
     // Finds the profile for a current session.
@@ -81,27 +89,52 @@ export function openWorkspaceStore(path) {
     // Creates a session and, for registration, inserts the account in the same transaction.
     startSession(profile, credentials, tokenHash, previousTokenHash, now, expiresAt) {
       db.exec('BEGIN IMMEDIATE')
+      let started
       try {
-        if (credentials && !insertUser.run(profile.id, profile.name, profile.email, credentials.salt, credentials.passwordHash).changes) {
+        started = !credentials || Boolean(insertUser.run(
+          profile.id, profile.name, profile.email, credentials.salt, credentials.passwordHash,
+        ).changes)
+        if (started) {
+          deleteExpired.run(now)
+          if (previousTokenHash) deleteSession.run(previousTokenHash)
+          insertSession.run(tokenHash, profile.id, expiresAt)
+          db.exec('COMMIT')
+        } else {
           db.exec('ROLLBACK')
-          return false
         }
-        deleteExpired.run(now)
-        if (previousTokenHash) deleteSession.run(previousTokenHash)
-        insertSession.run(tokenHash, profile.id, expiresAt)
-        db.exec('COMMIT')
-        return true
       } catch (error) {
         db.exec('ROLLBACK')
         throw error
       }
+      return started
     },
     // Ends the session for the supplied token hash.
     deleteSession: tokenHash => deleteSession.run(tokenHash),
     // Loads the user's visible library items.
     listSaved: userId => listItems.all(userId).map(row => JSON.parse(row.payload)),
     // Loads public catalog items with IDs scoped to their owners.
-    listPublished: () => listPublic.all().map(row => ({ ...JSON.parse(row.payload), id: `${row.user_id}/${row.item_id}` })),
+    listPublished: viewerId => listPublic.all().map(row => ({
+      ...JSON.parse(row.payload),
+      id: `${row.user_id}/${row.item_id}`,
+      creator: row.creator,
+      publishedAt: new Date(row.created_at).toISOString(),
+      publicationId: viewerId === row.user_id ? row.item_id : undefined,
+    })),
+    editPublication(userId, itemId, details, replacement) {
+      const row = getPublication.get(userId, itemId)
+      let changed = false
+      if (row) {
+        const original = JSON.parse(row.payload)
+        if (!replacement || replacement.kind === original.kind) {
+          const payload = { ...(replacement || original), ...details, name: details.title }
+          changed = Boolean(updatePublication.run(JSON.stringify(payload), userId, itemId).changes)
+        }
+      }
+      return changed
+    },
+    unpublish(userId, itemId) {
+      return Boolean(removeHiddenPublication.run(userId, itemId).changes || unpublishItem.run(userId, itemId).changes)
+    },
     // Saves or restores an item, counting new items against the limit for their kind.
     saveItem(userId, item, publish, now) {
       return insertItem.run({
