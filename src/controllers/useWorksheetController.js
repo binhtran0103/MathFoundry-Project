@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ProblemTemplate, Worksheet } from '../models/worksheet.js'
 import { Operand, Operator, StyleItem } from '../models/problemElements.js'
 import { User } from '../models/user.js'
-import { examples } from '../models/catalog.js'
+import { catalogDetails, copyCatalogItem, examples, filterCatalog } from '../models/catalog.js'
 import { read, write } from '../models/storage.js'
 import { workspaceRequest } from '../models/workspaceApi.js'
 
@@ -29,8 +29,10 @@ export default function useWorksheetController() {
   const problems = worksheet.problems
   const [answers, setShowAnswers] = useState(false)
   const [guestItems, setGuestItems] = useState(() => read('mf-saved', []))
-  const [legacyPublicItems] = useState(() => read('mf-public', []))
+  const [legacyPublicItems] = useState(() => read('mf-public', []).map(item => ({ ...item, browserArchive: true })))
   const [workspace, setWorkspace] = useState({ profile: null, saved: [], published: [] })
+  const [catalogError, setCatalogError] = useState('')
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
@@ -46,9 +48,17 @@ export default function useWorksheetController() {
   const [search, setSearch] = useState('')
   const [grade, setGrade] = useState('All grades')
   const [sort, setSort] = useState('popular')
+  const [category, setCategory] = useState('')
+  const [catalogPreview, setCatalogPreview] = useState(null)
+  const [publication, setPublication] = useState(null)
+  const [editingPublication, setEditingPublication] = useState(null)
+  const activePublication = editingPublication?.kind === (page === 'Design a Problem' ? 'Problem design' : 'Worksheet')
+    ? editingPublication : null
+  const copiedDesignId = useRef(null)
+  const copiedWorksheetId = useRef(null)
+  const printRequest = useRef(null)
   const [tab, setTab] = useState('Worksheets')
   const [error, setError] = useState('')
-  const [publish, setPublish] = useState(false)
   const [help, setHelp] = useState(false)
   // Shows a temporary notice.
   function toast(message) { setNotice(message); window.setTimeout(() => setNotice(''), 4500) }
@@ -58,7 +68,10 @@ export default function useWorksheetController() {
     workspaceRequest('workspace', { signal: request.signal })
       .then(setWorkspace)
       .catch(() => {
-        if (!request.signal.aborted) toast('Account storage is unavailable. Reload to reconnect.')
+        if (!request.signal.aborted) {
+          setCatalogError('The public catalog is unavailable.')
+          toast('Account storage is unavailable. Reload to reconnect.')
+        }
       })
       .finally(() => {
         if (!request.signal.aborted) setLoading(false)
@@ -99,9 +112,29 @@ export default function useWorksheetController() {
     setModal('profile')
   }
   // Switches pages and clears the current error and search.
-  function navigate(next) { setPage(next); setError(''); setSearch('') }
+  function navigate(next) {
+    setPage(next)
+    setError('')
+    setSearch('')
+    if (next === 'Explore catalog') refreshCatalog()
+  }
+
+  function refreshCatalog() {
+    return runStorageAction(async () => {
+      setCatalogRefreshing(true)
+      try {
+        setWorkspace(await workspaceRequest('workspace'))
+        setCatalogError('')
+      } finally {
+        setCatalogRefreshing(false)
+      }
+    }, () => setCatalogError('The public catalog is unavailable.'))
+  }
   // Loads a worksheet and resets the editor selection and answer display.
   function openWorksheet(next, nextTitle, savedDesign) {
+    setEditingPublication(null)
+    copiedDesignId.current = null
+    copiedWorksheetId.current = null
     setWorksheet(next)
     setTemplate(next.template)
     setTitle(nextTitle)
@@ -118,6 +151,7 @@ export default function useWorksheetController() {
     try {
       const next = profile?.openSavedWork(item.id) || Worksheet.fromItem(item)
       openWorksheet(next, item.title || item.name, savedDesigns.find(entry => entry.id === item.id))
+      setShowAnswers(item.showAnswers === true)
       navigate('Create worksheet')
     } catch (error) {
       setError(error.message)
@@ -134,6 +168,8 @@ export default function useWorksheetController() {
     try {
       const template = ProblemTemplate.fromItem(item)
       const nextTitle = item.title || item.name
+      setEditingPublication(null)
+      copiedDesignId.current = null
       setTemplate(template)
       setDesignTitle(nextTitle)
       setEditorSavedDesign({ id: item.id, template, title: nextTitle })
@@ -184,6 +220,8 @@ export default function useWorksheetController() {
     try {
       const { template, layout } = item ? Worksheet.fromItem(item) : temporary
       setWorksheet(Worksheet.generate(template, count, layout))
+      copiedWorksheetId.current = null
+      if (editingPublication?.kind === 'Worksheet') setEditingPublication(null)
       setWorksheetDesignKey(key)
       setError('')
     } catch (error) {
@@ -211,6 +249,8 @@ export default function useWorksheetController() {
       const source = savedDesign && Worksheet.fromItem(savedDesign)
       const next = source ? Worksheet.generate(source.template, count, source.layout) : generateEditorWorksheet()
       setWorksheet(next)
+      copiedWorksheetId.current = null
+      if (editingPublication?.kind === 'Worksheet') setEditingPublication(null)
       setTitle(designTitle)
       setWorksheetDesignKey(savedDesign ? savedDesignKey(savedDesign.id) : temporaryDesignKey)
       if (!savedDesign) setTemporaryDesign({ template: next.template, layout: next.layout, title: designTitle })
@@ -426,43 +466,139 @@ export default function useWorksheetController() {
       window.removeEventListener('pointercancel', onUp)
     }
   })
-  // Saves the current worksheet or design to the workspace library.
-  function save(kind) {
+  // Opens a read-only preview from the saved catalog snapshot.
+  function previewCatalogItem(item) {
+    try {
+      setCatalogPreview({ item, worksheet: Worksheet.fromItem(item) })
+      setModal('catalog-preview')
+      setError('')
+    } catch (error) {
+      toast(error.message)
+    }
+  }
+
+  // Opens an independent draft or generates fresh problems from the catalog design.
+  function openCatalogItem(item, action) {
+    try {
+      const copy = copyCatalogItem(item)
+      const source = Worksheet.fromItem(copy)
+      const isDesign = copy.kind === 'Problem design'
+      const next = action === 'generate' && copy.problems
+        ? Worksheet.generate(source.template, copy.count, source.layout)
+        : source
+      const nextTitle = copy.title || copy.name
+      if (isDesign && (action === 'copy' || action === 'edit-publication')) {
+        setEditingPublication(null)
+        setTemplate(source.template.with({ canvasWidth: source.layout.canvasWidth || source.template.canvasWidth }))
+        setDesignTitle(nextTitle)
+        setEditorSavedDesign(null)
+        setSelectedObject(source.template.canvasItems.find(element => element instanceof Operand)?.id || '')
+        copiedDesignId.current = copy.id
+        navigate('Design a Problem')
+      } else {
+        openWorksheet(next, nextTitle)
+        copiedWorksheetId.current = copy.id
+        if (isDesign) {
+          setTemporaryDesign({ template: next.template, layout: next.layout, title: nextTitle })
+          setWorksheetDesignKey(temporaryDesignKey)
+        }
+        setShowAnswers(copy.showAnswers === true)
+        navigate('Create worksheet')
+      }
+      if (action === 'edit-publication') setEditingPublication(item)
+      setModal(null)
+      if (action === 'print') {
+        window.cancelAnimationFrame(printRequest.current)
+        printRequest.current = window.requestAnimationFrame(() => window.print())
+      }
+    } catch (error) {
+      setError(error.message)
+      toast(error.message)
+    }
+  }
+
+  function openPublication(item = null) {
+    setPublication(item ? { item } : activePublication ? { item: activePublication, replace: true } : null)
+    setError('')
+    setModal(profile ? 'publish' : 'profile')
+  }
+
+  function submitPublication(form) {
+    try {
+      const details = catalogDetails(Object.fromEntries(new FormData(form)))
+      if (publication && !publication.replace) {
+        runStorageAction(async () => {
+          const nextWorkspace = await accountRequest(`catalog/${publication.item.publicationId}`, { method: 'PATCH', body: details })
+          setWorkspace(nextWorkspace)
+          if (editingPublication?.id === publication.item.id) {
+            setEditingPublication(nextWorkspace.published.find(item => item.id === publication.item.id))
+          }
+          setModal(null)
+          toast('Catalog listing updated.')
+        })
+      } else {
+        save(page === 'Design a Problem' ? 'Problem design' : 'Worksheet', details, publication?.item)
+      }
+    } catch (error) {
+      setError(error.message)
+    }
+  }
+
+  function unpublish(item) {
+    return runStorageAction(async () => {
+      setWorkspace(await accountRequest(`catalog/${item.publicationId}`, { method: 'DELETE' }))
+      if (editingPublication?.id === item.id) setEditingPublication(null)
+      toast('Removed from the public catalog.')
+    }, toast)
+  }
+
+  // Saves the current work, optionally publishing a separate public snapshot.
+  function save(kind, details, replacement) {
     const inEditor = page === 'Design a Problem'
-    const workTitle = inEditor ? designTitle : title
-    const template = inEditor ? design : worksheet.template
-    let item
-    if (!workTitle.trim()) {
+    const workTitle = details?.title || (inEditor ? designTitle : title).trim()
+    const copyId = inEditor && kind === 'Problem design' ? copiedDesignId
+      : !inEditor && kind === 'Worksheet' ? copiedWorksheetId : null
+    let request
+    if (!workTitle) {
       setError('Enter a title before saving.')
-    } else if (publish && /\b(fuck|shit|bitch|asshole)\b/i.test(`${workTitle} ${template.tags}`)) {
-      setError('Please use classroom-appropriate titles and keywords.')
     } else {
       try {
-        const next = inEditor ? generateEditorWorksheet() : problems.length === count
-          ? worksheet : Worksheet.generate(template, count, worksheet.layout)
-        item = next.toItem({ title: workTitle.trim(), kind })
+        const next = inEditor ? generateEditorWorksheet() : (details || problems.length === count)
+          ? worksheet : Worksheet.generate(worksheet.template, count, worksheet.layout)
+        const item = next.toItem({ title: workTitle, kind })
+        if (kind === 'Worksheet') item.showAnswers = !inEditor && answers
+        if (details) Object.assign(item, details)
+        else if (copyId?.current) item.id = copyId.current
+        request = runStorageAction(async () => {
+          if (profile && replacement) {
+            item.id = replacement.publicationId
+            const nextWorkspace = await accountRequest(`catalog/${item.id}`, { method: 'PATCH', body: { ...details, item } })
+            setWorkspace(nextWorkspace)
+            setEditingPublication(nextWorkspace.published.find(entry => entry.publicationId === item.id))
+            setCatalogError('')
+          } else if (profile) {
+            setWorkspace(await accountRequest('library', { method: 'POST', body: { item, publish: Boolean(details) } }))
+            setCatalogError('')
+          } else {
+            if (details) throw new Error('Sign in to publish to the catalog.')
+            updateGuestLibrary([item, ...guestItems])
+          }
+          if (!details) {
+            if (copyId) copyId.current = null
+            if (inEditor && kind === 'Problem design') {
+              setEditorSavedDesign({ id: item.id, template: design, title: designTitle })
+            }
+          }
+          setModal(null)
+          const message = replacement ? 'Catalog publication updated.' : details
+            ? `${kind} published to the catalog.` : `${kind} saved to your library.`
+          toast(message)
+        })
       } catch (error) {
         setError(error.message)
       }
     }
-    let saveRequest
-    if (item) {
-      saveRequest = runStorageAction(async () => {
-        if (profile) {
-          setWorkspace(await accountRequest('library', { method: 'POST', body: { item, publish } }))
-        } else {
-          if (publish) throw new Error('Sign in to publish to the catalog.')
-          updateGuestLibrary([item, ...guestItems])
-        }
-        if (inEditor && kind === 'Problem design') {
-          setEditorSavedDesign({ id: item.id, template: design, title: designTitle })
-        }
-        setModal(null)
-        setPublish(false)
-        toast(`${kind} saved${publish ? ' and published to the catalog' : ' to your library'}.`)
-      })
-    }
-    return saveRequest
+    return request
   }
   // Removes an item from the current library.
   function remove(id) {
@@ -475,7 +611,8 @@ export default function useWorksheetController() {
       toast('Removed from your library.')
     }, toast)
   }
-  const catalog = [...published, ...legacyPublicItems, ...examples].filter(item => `${item.name} ${item.tags} ${item.grade}`.toLowerCase().includes(search.toLowerCase()) && (grade === 'All grades' || item.grade === grade) && (tab === 'Worksheets' ? item.kind !== 'Problem design' : item.kind !== 'Worksheet')).sort((a,b) => sort === 'popular' ? b.popularity-a.popularity : a.name.localeCompare(b.name))
+  const ownPublications = published.filter(item => item.publicationId)
+  const catalog = filterCatalog([...published, ...legacyPublicItems, ...examples], { search, category, grade, tab, sort })
   // Signs in or registers an account and loads its workspace.
   function authenticate(form, register) {
     const body = Object.fromEntries(new FormData(form))
@@ -492,7 +629,6 @@ export default function useWorksheetController() {
       const initial = Worksheet.generate(new ProblemTemplate(), 12)
       openWorksheet(initial, initial.template.name)
       setTemporaryDesign(null)
-      setPublish(false)
       setModal(null)
       navigate('Overview')
       toast('Signed out.')
@@ -517,8 +653,10 @@ export default function useWorksheetController() {
     openSavedWork, useTemplate: openInWorksheetGenerator,
     worksheetTemplate: worksheet.template, setWorksheetPresentation, regenerateWorksheet,
     worksheetDesignSelection, selectWorksheetDesign,
+    category, setCategory, catalogError, catalogLoading: loading || catalogRefreshing, refreshCatalog, ownPublications,
+    catalogPreview, previewCatalogItem, openCatalogItem, publication, activePublication, openPublication, submitPublication, unpublish,
     savedDesignOptions: savedDesigns.map(item => ({ value: savedDesignKey(item.id), label: item.title || item.name })),
     temporaryDesignOption: temporaryDesign && { value: temporaryDesignKey, label: temporaryDesign.title.trim() || 'Untitled problem' },
-    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
+    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }

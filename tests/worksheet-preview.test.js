@@ -157,3 +157,47 @@ test('the fraction answer space shows the algebraic solution only on the answer 
     await server.close()
   }
 })
+
+test('catalog previews render the saved worksheet and expose the print and copy actions', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: CatalogPreview } = await server.ssrLoadModule('/src/views/components/CatalogPreview.jsx')
+    const design = new ProblemTemplate({
+      ...initialDesign,
+      a: { mode: 'fixed', value: 2 },
+      b: { mode: 'fixed', value: 4 },
+    })
+    const original = Worksheet.generate(design, 2).changeOperand(0, 'A', 7)
+    const item = { ...original.toItem({ title: 'Shared practice', kind: 'Worksheet' }), showAnswers: true }
+    const actions = []
+    const render = () => CatalogPreview({
+      controller: {
+        catalogPreview: { item, worksheet: Worksheet.fromItem(item) },
+        openCatalogItem: (selected, action) => actions.push([selected.id, action]),
+      },
+    })
+    const markup = renderToStaticMarkup(render())
+    assert.match(markup, /Shared practice/)
+    assert.match(markup, /readOnly="" value="7"/i)
+    assert.match(markup, /class="snapshot-answer">Answer 11<\/div>/)
+    assert.doesNotMatch(markup, /Reroll operand/)
+    findElement(render(), node => node.type === 'button' && node.props.children === 'Print').props.onClick()
+    findElement(render(), node => node.type === 'button' && node.props.children === 'Copy and Edit').props.onClick()
+    assert.deepEqual(actions, [[item.id, 'print'], [item.id, 'copy']])
+
+    item.showAnswers = false
+    assert.doesNotMatch(renderToStaticMarkup(render()), /class="snapshot-answer"/)
+
+    item.kind = 'Problem design'
+    const problemMarkup = renderToStaticMarkup(render())
+    assert.match(problemMarkup, /Solution expression/)
+    assert.match(problemMarkup, /Use Problem/)
+    assert.doesNotMatch(problemMarkup, />Print<\/button>/)
+  } finally {
+    await server.close()
+  }
+})

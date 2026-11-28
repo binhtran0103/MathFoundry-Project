@@ -1,6 +1,8 @@
 import Icon from './components/Icon.jsx'
 import Cards from './components/Cards.jsx'
 import AccountForm from './components/AccountForm.jsx'
+import PublicationForm from './components/PublicationForm.jsx'
+import CatalogPreview from './components/CatalogPreview.jsx'
 import { examples } from '../models/catalog.js'
 import ProblemEditorView from './ProblemEditorView.jsx'
 import WorksheetGeneratorView from './WorksheetGeneratorView.jsx'
@@ -10,7 +12,7 @@ import './styles/App.css'
 
 // Renders the workspace pages using the worksheet controller.
 export default function MathFoundryView({ controller }) {
-  const { page, title, designTitle, saved, profile, modal, setModal, notice, error, setError, publish, setPublish,
+  const { page, title, designTitle, saved, profile, modal, setModal, notice, error, setError, publication, activePublication, openPublication, submitPublication,
     help, setHelp, navigate, useTemplate, generateFromCanvas, save, remove, authenticate,
     signOut, openAccount, busy } = controller
   const navItems = [['Overview', 'grid'], ['Design a Problem', 'pen'], ['Create worksheet', 'print'], ['Explore catalog', 'book'], ['My library', 'folder']]
@@ -31,7 +33,10 @@ export default function MathFoundryView({ controller }) {
     {(isProblemEditor || isWorksheetGenerator) && <>
       <div className="page-heading">
         {isProblemEditor ? <h1>Design a Problem</h1> : <div><div className="eyebrow">FROM IDEA TO HANDOUT</div><h1>Your worksheet workshop<span>.</span></h1><p>A little structure. Endless possibilities.</p></div>}
-        <button className="secondary" onClick={() => { setModal('save'); setError('') }}><Icon name="save" size={17}/>Save work</button>
+        <div className="catalog-actions">
+          <button className="secondary" onClick={() => { setModal('save'); setError('') }}><Icon name="save" size={17}/>Save work</button>
+          <button className="primary" disabled={busy} onClick={() => openPublication()}>{activePublication ? 'Update catalog publication' : 'Publish to Catalog'}</button>
+        </div>
       </div>
       {error && <div className="error" role="alert">{error}</div>}
     </>}
@@ -48,6 +53,6 @@ export default function MathFoundryView({ controller }) {
     {page === 'My library' && <UserLibraryView controller={controller}/>}
     </main><footer className="app-footer"><span>MathFoundry<span className="brand-dot">.</span> <span className="footer-tag">Made for the way you teach.</span></span></footer></div>
     {notice && <div className="toast" role="status"><Icon name="check" size={18}/>{notice}</div>}
-    {(modal || help) && <div className="modal-backdrop" onClick={() => { setModal(null); setHelp(false) }}><section className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={e => e.stopPropagation()}><button className="modal-close" aria-label="Close dialog" onClick={() => { setModal(null); setHelp(false) }}><Icon name="close"/></button>{help ? <><h2 id="modal-title">Getting started with MathFoundry</h2><ol className="demo-steps"><li><strong>Start with an idea.</strong> Open the workshop or choose a catalog template.</li><li><strong>Make it yours.</strong> Set operand ranges, choose an operation, and define the solution.</li><li><strong>Generate and fine-tune.</strong> Reroll one number, manually edit another, and reveal the answers.</li><li><strong>Keep and share.</strong> Save to your library or publish to the shared catalog.</li><li><strong>Bring it to class.</strong> Print the worksheet or choose “Save as PDF” in the print dialog.</li></ol></> : modal === 'profile' ? <AccountForm profile={profile} busy={busy} error={error} clearError={() => setError('')} authenticate={authenticate} signOut={signOut}/> : <><div className="eyebrow">KEEP THE GOOD IDEAS</div><h2 id="modal-title">Save it for your next lesson.</h2><p className="modal-intro">“{isProblemEditor ? designTitle : title}” will be saved {profile ? 'to your account' : 'in this browser'}.</p>{profile ? <label className="checkbox-row"><input type="checkbox" disabled={busy} checked={publish} onChange={e => setPublish(e.target.checked)}/><span>Publish to the public catalog<small>Includes a basic classroom-language filter.</small></span></label> : <button className="text-button" disabled={busy} onClick={openAccount}>Sign in to publish to the catalog</button>}{error && <div className="error" role="alert">{error}</div>}<div className="save-options"><button className="primary" disabled={busy} onClick={() => save('Worksheet')}><Icon name="save" size={17}/>Save worksheet</button><button className="secondary" disabled={busy} onClick={() => save('Problem design')}>Save problem design</button></div></>}</section></div>}
+    {(modal || help) && <div className="modal-backdrop" onClick={() => { setModal(null); setHelp(false) }}><section className={modal === 'catalog-preview' && !help ? 'modal catalog-preview-modal' : 'modal'} role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={e => e.stopPropagation()}><button className="modal-close" aria-label="Close dialog" onClick={() => { setModal(null); setHelp(false) }}><Icon name="close"/></button>{help ? <><h2 id="modal-title">Getting started with MathFoundry</h2><ol className="demo-steps"><li><strong>Start with an idea.</strong> Open the workshop or choose a catalog template.</li><li><strong>Make it yours.</strong> Set operand ranges, choose an operation, and define the solution.</li><li><strong>Generate and fine-tune.</strong> Reroll one number, manually edit another, and reveal the answers.</li><li><strong>Keep and share.</strong> Save to your library or publish to the shared catalog.</li><li><strong>Bring it to class.</strong> Print the worksheet or choose “Save as PDF” in the print dialog.</li></ol></> : modal === 'profile' ? <AccountForm profile={profile} busy={busy} error={error} clearError={() => setError('')} authenticate={authenticate} signOut={signOut}/> : modal === 'publish' ? <PublicationForm publication={publication} title={isProblemEditor ? designTitle : title} error={error} busy={busy} onSubmit={submitPublication}/> : modal === 'catalog-preview' ? <CatalogPreview controller={controller}/> : <><div className="eyebrow">KEEP THE GOOD IDEAS</div><h2 id="modal-title">Save it for your next lesson.</h2><p className="modal-intro">“{isProblemEditor ? designTitle : title}” will be saved {profile ? 'to your account' : 'in this browser'}.</p>{error && <div className="error" role="alert">{error}</div>}<div className="save-options"><button className={isProblemEditor ? 'secondary' : 'primary'} disabled={busy} onClick={() => save('Worksheet')}><Icon name="save" size={17}/>Save worksheet</button><button className={isProblemEditor ? 'primary' : 'secondary'} disabled={busy} onClick={() => save('Problem design')}>Save problem design</button></div></>}</section></div>}
   </div>
 }

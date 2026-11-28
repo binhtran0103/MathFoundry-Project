@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import { ProblemInstance } from '../src/models/worksheet.js'
+import { catalogDetails } from '../src/models/catalog.js'
 import { openWorkspaceStore } from './database.js'
 
 const deriveKey = promisify(scrypt)
@@ -86,6 +87,7 @@ function validateItem(item) {
       typeof item.title !== 'string' || !item.title.trim() ||
       typeof item.tags !== 'string' || typeof item.grade !== 'string' ||
       (item.description != null && typeof item.description !== 'string') ||
+      (item.showAnswers != null && typeof item.showAnswers !== 'boolean') ||
       !['Worksheet', 'Problem design'].includes(item.kind) ||
       typeof item.design?.rule !== 'string' ||
       !['operator', 'style', 'operandFont', 'grade', 'tags'].every(key =>
@@ -104,6 +106,20 @@ function validateItem(item) {
   } catch {
     throw new RequestError(400, 'This worksheet contains an invalid problem.')
   }
+}
+
+// Validates publication metadata for new and existing public items.
+function publicationDetails(input, tags = '') {
+  let details
+  try {
+    details = catalogDetails(input)
+  } catch (error) {
+    throw new RequestError(400, error.message)
+  }
+  if (/\b(fuck|shit|bitch|asshole)\b/i.test(`${details.title} ${details.description} ${tags}`)) {
+    throw new RequestError(400, 'Please use classroom-appropriate catalog details.')
+  }
+  return details
 }
 
 // Checks the settings for legacy and current problem designs.
@@ -200,7 +216,7 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
     return {
       profile: user ?? null,
       saved: user ? store.listSaved(user.id) : [],
-      published: store.listPublished(),
+      published: store.listPublished(user?.id),
     }
   }
 
@@ -239,8 +255,10 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       responseUser = profile
     } else if (method !== 'GET' || pathname !== '/api/workspace') {
       const itemId = pathname.startsWith('/api/library/') ? pathname.slice('/api/library/'.length) : ''
+      const publicationId = pathname.startsWith('/api/catalog/') ? pathname.slice('/api/catalog/'.length) : ''
+      const managePublication = ['PATCH', 'DELETE'].includes(method) && itemIdPattern.test(publicationId)
       if (!(method === 'POST' && ['/api/logout', '/api/library'].includes(pathname)) &&
-          !(method === 'DELETE' && itemIdPattern.test(itemId))) {
+          !(method === 'DELETE' && itemIdPattern.test(itemId)) && !managePublication) {
         throw new RequestError(404, 'This endpoint does not exist.')
       }
       if (!user) throw new RequestError(401, 'Sign in to access your library.')
@@ -252,16 +270,31 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
         store.deleteSession(tokenHash)
         setSessionCookie(response, '', 0, secureCookies)
         responseUser = null
+      } else if (managePublication) {
+        let details
+        let replacement
+        if (method === 'PATCH') {
+          const body = await readJson(request)
+          replacement = body.item
+          if (replacement != null) {
+            validateItem(replacement)
+            if (replacement.id !== publicationId) throw new RequestError(400, 'This update must match the publication.')
+          }
+          details = publicationDetails(body, replacement?.tags)
+        }
+        if (!store.getUser(tokenHash, Date.now())) throw new RequestError(401, 'Sign in again to manage your publication.')
+        const changed = method === 'PATCH'
+          ? store.editPublication(user.id, publicationId, details, replacement)
+          : store.unpublish(user.id, publicationId)
+        if (!changed) throw new RequestError(404, 'This publication could not be found in your account.')
       } else if (method === 'DELETE') {
         store.removeItem(user.id, itemId)
       } else {
         const { item, publish } = await readJson(request)
         validateItem(item)
         if (!store.getUser(tokenHash, Date.now())) throw new RequestError(401, 'Sign in again to save your work.')
-        if (publish === true && /\b(fuck|shit|bitch|asshole)\b/i.test(`${item.title} ${item.tags}`)) {
-          throw new RequestError(400, 'Please use classroom-appropriate titles and keywords.')
-        }
-        if (!store.saveItem(user.id, item, publish === true, Date.now())) {
+        const record = publish === true ? { ...item, ...publicationDetails(item, item.tags) } : item
+        if (!store.saveItem(user.id, record, publish === true, Date.now())) {
           const kind = item.kind === 'Worksheet' ? 'worksheets' : 'problem templates'
           throw new RequestError(409, `Your account has reached the storage limit for ${kind}. Delete a private item of the same type to free a slot.`)
         }

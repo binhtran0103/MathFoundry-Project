@@ -2,7 +2,7 @@ import Icon from './components/Icon.jsx'
 import { symbols, operandSettings } from '../models/worksheet.js'
 
 // Renders the worksheet generation controls and printable preview.
-export default function WorksheetGeneratorView({ controller }) {
+export default function WorksheetGeneratorView({ controller, previewOnly = false }) {
   const { title, setTitle, count, setCount, problems, answerKey, answers, setAnswers, navigate,
     worksheetTemplate, setWorksheetPresentation, regenerateWorksheet, changeOperand,
     worksheetDesignSelection, selectWorksheetDesign, savedDesignOptions, temporaryDesignOption } = controller
@@ -59,7 +59,7 @@ export default function WorksheetGeneratorView({ controller }) {
     return <div className={`problem ${worksheetTemplate.style}`} key={index}><span className="problem-number">{String(index+1).padStart(2,'0')}</span><div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
       const position = { left: `${(item.centerX - minX) / sceneWidth * 100}%`, top: `${(item.centerY - minY) / sceneHeight * 100}%`, width: `${item.sourceWidth / sceneWidth * 100}%`, height: `${item.sourceHeight / sceneHeight * 100}%`, '--token-font-size': `${18 / sceneWidth * 100}cqw` }
       return item.type === 'operand'
-        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{operandSettings(worksheetTemplate,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
+        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" readOnly={previewOnly} value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{!previewOnly && operandSettings(worksheetTemplate,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
         : item.type === 'operator'
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'
@@ -89,7 +89,7 @@ export default function WorksheetGeneratorView({ controller }) {
   const operandFontSize = Number.isFinite(widthFit) ? `min(${widthFit * 100}cqw, ${heightFit * 100}cqh)` : undefined
 
   return <>
-    <section className="settings-panel">
+    {!previewOnly && <section className="settings-panel">
       <div className="panel-heading"><Icon name="pen"/><h2>Worksheet settings</h2></div>
       <label>
         Problem design
@@ -124,7 +124,7 @@ export default function WorksheetGeneratorView({ controller }) {
       <div className="instruction"><span>✦</span><p>Click a number to edit it. Use its refresh arrow to reroll just that operand.</p></div>
       <button className="primary full" onClick={() => window.print()}><Icon name="print" size={17}/>Print / Save as PDF</button>
       <button className="text-button full" onClick={() => navigate('Design a Problem')}>Open problem editor <Icon name="arrow" size={16}/></button>
-    </section>
+    </section>}
     <section className="preview-panel worksheet-stage">
       <div className="preview-toolbar"><span><i/>LIVE PREVIEW</span><span>{problems.length} problems · Letter 8.5 × 11 in</span></div><div className={`worksheet operand-font-${worksheetTemplate.operandFont || 'mono'}`} style={{'--problem-font': `${worksheetFontSize}px`, '--problem-rows': worksheetRows, '--problem-columns': worksheetColumns}}><div className="worksheet-brand">MATHFOUNDRY <span>{worksheetTemplate.grade} · PRACTICE SERIES</span></div><h2>{title || 'Untitled worksheet'}</h2><p className="worksheet-instruction">{answers ? 'Answer key • Solutions shown below' : 'Take your time. Show your thinking. You’ve got this.'}</p><div className="student-line">Name <span/> Date <span/></div><div className={`worksheet-problems ${worksheetColumns > 2 ? 'three-columns' : ''}`}>{problems.map(renderWorksheetProblem)}</div><div className="worksheet-footer"><span>Small steps. Big discoveries.</span><span>MathFoundry · 1</span></div></div><div className="preview-caption"><Icon name="check" size={15}/>Worksheet problems are generated from your reusable problem design.</div>
     </section>
