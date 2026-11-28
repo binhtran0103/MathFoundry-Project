@@ -227,11 +227,12 @@ export class ProblemTemplate {
 // Represents one problem with its values, expression, answer, and layout.
 export class ProblemInstance {
   // Initializes a problem using saved values and any default layout or rule.
-  constructor({ values, a, b, answer, expression, layout }, rule, defaultLayout) {
+  constructor({ values, a, b, answer, expression, layout, sourceIndex = 0 }, rule, defaultLayout) {
     this.values = values || { A: a, B: b }
     this.expression = expression ?? rule
     this.answer = answer
     this.layout = layout || defaultLayout
+    this.sourceIndex = sourceIndex
   }
 
   // Evaluates the problem's expression with its current operand values.
@@ -259,39 +260,86 @@ export class ProblemInstance {
 
   // Formats the problem for storage and omits shared defaults.
   toRecord(defaultLayout, defaultRule) {
-    const { values, layout, expression } = this
+    const { values, layout, expression, sourceIndex } = this
     return {
       values, answer: this.solve(),
+      ...(sourceIndex !== 0 && { sourceIndex }),
       ...(layout !== defaultLayout && { layout }),
       ...(expression !== defaultRule && { expression }),
     }
   }
 }
 
-// Groups a template, its generated problems, and their shared layout.
+// Groups problem designs, their layouts, and the worksheet's generated problems.
 export class Worksheet {
-  // Stores the template, problems, and layout for the worksheet.
-  constructor(template, problems, layout) {
-    this.template = template
+  constructor(sources, problems) {
+    this.sources = sources
     this.problems = problems
-    this.layout = layout
+  }
+
+  get template() {
+    return this.sources[0].template
+  }
+
+  get layout() {
+    return this.sources[0].layout
   }
 
   // Creates a worksheet with the requested number of problems.
   static generate(template, count, layout = template.layout()) {
-    return new Worksheet(template, template.generateInstances(count, layout), layout)
+    return Worksheet.generateFromSources([{ template, layout, label: template.name || 'Problem design' }], count)
+  }
+
+  static generateFromSources(sources, count) {
+    return new Worksheet(sources, []).regenerate(count)
+  }
+
+  // Retains existing slot assignments and cycles through the designs for new slots.
+  regenerate(count) {
+    const assignments = Array.from({ length: count }, (_, index) =>
+      this.problems[index]?.sourceIndex ?? index % this.sources.length)
+    const totals = Array(this.sources.length).fill(0)
+    for (const index of assignments) totals[index]++
+    const batches = this.sources.map(({ template, layout }, index) =>
+      totals[index] ? template.generateInstances(totals[index], layout).values() : null)
+    const problems = assignments.map(index => {
+      const problem = batches[index].next().value
+      problem.sourceIndex = index
+      return problem
+    })
+    return new Worksheet(this.sources, problems)
+  }
+
+  changeProblemSource(index, sourceIndex) {
+    const current = this.problems[index]
+    let worksheet = this
+    if (current.sourceIndex !== sourceIndex) {
+      const { template, layout } = this.sources[sourceIndex]
+      const [problem] = template.generateInstances(1, layout)
+      problem.sourceIndex = sourceIndex
+      const problems = [...this.problems]
+      problems[index] = problem
+      worksheet = new Worksheet(this.sources, problems)
+    }
+    return worksheet
   }
 
   // Restores a saved worksheet or generates one from a catalog item.
   static fromItem(item) {
-    const template = ProblemTemplate.fromItem(item)
-    const layout = Array.isArray(item.layout) ? item.layout : { ...template.layout(), ...item.layout }
+    const sources = [item, ...(item.additionalSources ?? [])].map(source => {
+      const template = ProblemTemplate.fromItem(source)
+      const layout = Array.isArray(source.layout) ? source.layout : { ...template.layout(), ...source.layout }
+      return { template, layout, label: source.sourceLabel || template.name || 'Problem design' }
+    })
     let worksheet
     if (item.problems) {
-      const problems = item.problems.map(problem => new ProblemInstance(problem, template.rule, layout))
-      worksheet = new Worksheet(template, problems, layout)
+      const problems = item.problems.map(problem => {
+        const { template, layout } = sources[problem.sourceIndex ?? 0]
+        return new ProblemInstance(problem, template.rule, layout)
+      })
+      worksheet = new Worksheet(sources, problems)
     } else {
-      worksheet = Worksheet.generate(template, item.count, layout)
+      worksheet = Worksheet.generateFromSources(sources, item.count)
     }
     return worksheet
   }
@@ -304,27 +352,29 @@ export class Worksheet {
   // Edits or rerolls an operand and recalculates the affected answer.
   changeOperand(index, name, value) {
     const problem = this.problems[index]
-    const fraction = this.template.canvasItems.find(item => item instanceof Fraction &&
+    const { template } = this.sources[problem.sourceIndex]
+    const fraction = template.canvasItems.find(item => item instanceof Fraction &&
       (item.numerator.value === name || item.denominator.value === name))
     let changes
-    const links = linkedOperands(this.template.canvasItems)
+    const links = linkedOperands(template.canvasItems)
     if (links.some(node => node.operand.value === name)) {
       changes = drawLinked(links, problem.values, { name, input: value })
     } else if (fraction) {
       changes = fraction.changeValue(problem.values, name, value)
     } else {
-      const operand = new Operand({ constraint: operandSettings(this.template, name) })
+      const operand = new Operand({ constraint: operandSettings(template, name) })
       const nextValue = value === undefined ? operand.regenerate(problem.values[name]) : value === '' ? null : Number(value)
       changes = { [name]: nextValue }
     }
     const problems = [...this.problems]
     problems[index] = problem.withAnswer({ ...problem.values, ...changes })
-    return new Worksheet(this.template, problems, this.layout)
+    return new Worksheet(this.sources, problems)
   }
 
   // Applies an updated template to the existing problems and layout.
   withPresentation(template) {
-    return new Worksheet(template, this.problems, this.layout)
+    const [primary, ...additional] = this.sources
+    return new Worksheet([{ ...primary, template }, ...additional], this.problems)
   }
 
   // Updates the operand label across the template, problems, and layouts.
@@ -349,33 +399,46 @@ export class Worksheet {
         return layouts.get(layout)
       }
       const problems = this.problems.map(problem => {
-        const values = { ...problem.values }
-        if (Object.hasOwn(values, previous)) {
-          values[next] = values[previous]
-          delete values[previous]
+        let renamed = problem
+        if (problem.sourceIndex === 0) {
+          const values = { ...problem.values }
+          if (Object.hasOwn(values, previous)) {
+            values[next] = values[previous]
+            delete values[previous]
+          }
+          renamed = new ProblemInstance({
+            ...problem, values, layout: renameLayout(problem.layout),
+            expression: SolutionSolver.renameOperand(problem.expression, previous, next),
+          })
         }
-        return new ProblemInstance({
-          ...problem, values, layout: renameLayout(problem.layout),
-          expression: SolutionSolver.renameOperand(problem.expression, previous, next),
-        })
+        return renamed
       })
-      worksheet = new Worksheet(template, problems, renameLayout(this.layout))
+      const [primary, ...additional] = this.sources
+      worksheet = new Worksheet([{ ...primary, template, layout: renameLayout(this.layout) }, ...additional], problems)
     }
     return worksheet
   }
 
   // Validates the problems and builds a record for the library.
   toItem({ title, kind }) {
-    const { template, problems, layout } = this
+    const { template, problems, sources } = this
     const { grade, tags, operator } = template
-    const { canvasWidth, canvasHeight, items } = layout
-    const sharedLayout = items === template.canvasItems
-      ? { canvasWidth, canvasHeight }
-      : layout
+    const [primary, ...additional] = sources.map(({ template, layout, label }) => {
+      const { canvasWidth, canvasHeight, items } = layout
+      return {
+        design: template.toJSON(),
+        layout: items === template.canvasItems ? { canvasWidth, canvasHeight } : layout,
+        ...(label && label !== template.name && { sourceLabel: label }),
+      }
+    })
     return {
       id: crypto.randomUUID(), name: title, title, kind, grade, tags, operator,
-      design: template.toJSON(), count: problems.length, layout: sharedLayout,
-      problems: problems.map(problem => problem.toRecord(layout, template.rule)),
+      ...primary, count: problems.length,
+      ...(additional.length > 0 && { additionalSources: additional }),
+      problems: problems.map(problem => {
+        const { template, layout } = sources[problem.sourceIndex]
+        return problem.toRecord(layout, template.rule)
+      }),
       date: new Date().toLocaleDateString(), color: 'sage', popularity: 0,
     }
   }

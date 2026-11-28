@@ -8,6 +8,7 @@ export default function CatalogPreview({ controller }) {
   const preview = {
     title: item.title || item.name,
     worksheetTemplate: worksheet.template,
+    worksheetSources: worksheet.sources,
     problems: isProblem ? worksheet.problems.slice(0, 1) : worksheet.problems,
     answers: showAnswers,
     answerKey: showAnswers ? worksheet.answerKey : null,

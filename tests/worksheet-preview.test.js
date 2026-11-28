@@ -44,7 +44,6 @@ test('the worksheet switch reveals the current answers in the printable preview'
     const render = () => WorksheetGeneratorView({
       controller: {
         count, title: 'Practice', problems: sheet.problems, worksheetTemplate: sheet.template,
-        worksheetDesignSelection: '', savedDesignOptions: [],
         answers, answerKey: answers ? sheet.answerKey : null,
         setAnswers: show => { answers = show },
         changeOperand: (...args) => { sheet = sheet.changeOperand(...args) },
@@ -101,7 +100,7 @@ test('a fraction centers both worksheet values equally far above and below its b
     const sheet = Worksheet.generate(design, 1, design.layout(900, 350))
       .changeOperand(0, 'A', 7).changeOperand(0, 'B', 125)
     const preview = WorksheetGeneratorView({ controller: {
-      worksheetTemplate: design, problems: sheet.problems, savedDesignOptions: [],
+      worksheetTemplate: design, problems: sheet.problems,
     } })
     const [group] = design.canvasItems
     const position = id => findElement(preview, node => node.key === id).props.style
@@ -144,7 +143,7 @@ test('the fraction answer space shows the algebraic solution only on the answer 
       assert.equal(Object.hasOwn(sheet.problems[0].values, right[answerPart].value), false)
       for (const answers of [false, true]) {
         const view = WorksheetGeneratorView({ controller: {
-          worksheetTemplate: sheet.template, problems: sheet.problems, savedDesignOptions: [],
+          worksheetTemplate: sheet.template, problems: sheet.problems,
           answers, answerKey: answers ? sheet.answerKey : null,
         } })
         const space = findElement(view, node => node.key === right[answerPart].id)
@@ -153,6 +152,39 @@ test('the fraction answer space shows the algebraic solution only on the answer 
         assert.equal(findElement(view, node => node.props.className === 'snapshot-answer'), undefined)
       }
     }
+  } finally {
+    await server.close()
+  }
+})
+
+test('worksheet slot controls switch designs and stay out of read-only previews', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: WorksheetGeneratorView } = await server.ssrLoadModule('/src/views/WorksheetGeneratorView.jsx')
+    const addition = new ProblemTemplate()
+    const fraction = addition.withElements([]).appendOperand(700, 'fraction')
+    let sheet = Worksheet.generateFromSources([
+      { template: addition, layout: addition.layout(), label: 'Addition' },
+      { template: fraction, layout: fraction.layout(), label: 'Fractions' },
+    ], 2)
+    const render = previewOnly => WorksheetGeneratorView({ previewOnly, controller: {
+      worksheetTemplate: sheet.template, worksheetSources: sheet.sources, problems: sheet.problems,
+      changeProblemSource: (...args) => { sheet = sheet.changeProblemSource(...args) },
+    } })
+    const picker = (view, number) => findElement(view, node => node.props['aria-label'] === `Problem ${number} design`)
+    const originalSecond = sheet.problems[1]
+    assert.equal(picker(render(), 1).props.value, 0)
+    assert.equal(picker(render(), 2).props.value, 1)
+    picker(render(), 1).props.onChange({ target: { value: '1' } })
+    assert.equal(picker(render(), 1).props.value, 1)
+    assert.equal(sheet.problems[1], originalSecond)
+    const markup = renderToStaticMarkup(render(true))
+    assert.equal([...markup.matchAll(/class="snapshot-token snapshot-bar"/g)].length, 2)
+    assert.doesNotMatch(markup, /problem-design-select/)
   } finally {
     await server.close()
   }

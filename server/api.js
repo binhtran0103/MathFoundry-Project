@@ -83,29 +83,40 @@ function normalizeCredentials(body, register) {
 
 // Checks that a worksheet or design is valid before saving.
 function validateItem(item) {
+  const additional = item?.additionalSources ?? []
   if (typeof item?.id !== 'string' || !itemIdPattern.test(item.id) ||
       typeof item.title !== 'string' || !item.title.trim() ||
       typeof item.tags !== 'string' || typeof item.grade !== 'string' ||
       (item.description != null && typeof item.description !== 'string') ||
       (item.showAnswers != null && typeof item.showAnswers !== 'boolean') ||
       !['Worksheet', 'Problem design'].includes(item.kind) ||
-      typeof item.design?.rule !== 'string' ||
-      !['operator', 'style', 'operandFont', 'grade', 'tags'].every(key =>
-        item.design[key] == null || typeof item.design[key] === 'string') ||
-      (item.design.canvasItems != null && !validCanvas(item.design.canvasItems)) ||
-      !validDesign(item.design) ||
-      (item.layout != null && !validLayout(item.layout)) ||
+      !validSource(item) ||
+      !Array.isArray(additional) || additional.length > 29 ||
+      (item.kind === 'Problem design' && additional.length > 0) || !additional.every(validSource) ||
       !Array.isArray(item.problems) || item.count !== item.problems.length ||
-      item.count > 30 || !item.problems.every(validProblem)) {
+      item.count > 30 || !item.problems.every(problem => validProblem(problem, additional.length))) {
     throw new RequestError(400, 'This worksheet or problem design is invalid.')
   }
+  const sources = [item, ...additional]
   try {
     for (const problem of item.problems) {
-      new ProblemInstance(problem, item.design.rule).solve()
+      new ProblemInstance(problem, sources[problem.sourceIndex ?? 0].design.rule).solve()
     }
   } catch {
     throw new RequestError(400, 'This worksheet contains an invalid problem.')
   }
+}
+
+// Validates a design and its default layout in a worksheet snapshot.
+function validSource(source) {
+  const design = source?.design
+  return typeof design?.rule === 'string' &&
+    ['operator', 'style', 'operandFont', 'grade', 'tags'].every(key =>
+      design[key] == null || typeof design[key] === 'string') &&
+    (design.canvasItems == null || validCanvas(design.canvasItems)) &&
+    validDesign(design) &&
+    (source.layout == null || validLayout(source.layout)) &&
+    (source.sourceLabel == null || typeof source.sourceLabel === 'string')
 }
 
 // Validates publication metadata for new and existing public items.
@@ -178,11 +189,12 @@ function validLayout(layout) {
 }
 
 // Checks the saved fields for an individual problem.
-function validProblem(problem) {
+function validProblem(problem, maxSourceIndex) {
   let valid = false
   if (problem && typeof problem === 'object') {
-    const { a, b, answer, expression, layout, values } = problem
-    valid = (answer == null || Number.isFinite(answer) || typeof answer === 'boolean') &&
+    const { a, b, answer, expression, layout, values, sourceIndex = 0 } = problem
+    valid = Number.isInteger(sourceIndex) && sourceIndex >= 0 && sourceIndex <= maxSourceIndex &&
+      (answer == null || Number.isFinite(answer) || typeof answer === 'boolean') &&
       (a == null || Number.isFinite(a)) && (b == null || Number.isFinite(b)) &&
       (expression == null || typeof expression === 'string') &&
       (layout == null || validLayout(layout)) &&

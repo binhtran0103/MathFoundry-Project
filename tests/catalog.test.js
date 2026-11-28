@@ -153,6 +153,23 @@ test('catalog snapshots persist, remain editable only by their owner, and suppor
     assert.equal(fractionCopy.template.canvasItems[0].type, 'fraction')
     assert.equal(fractionCopy.answerKey.answerAt(0), false)
     assert.equal(fractionCopy.changeOperand(0, 'A', 2).answerKey.answerAt(0), true)
+
+    const mixed = Worksheet.generateFromSources([
+      { template, layout: template.layout(), label: 'Order of operations' },
+      { template: fractionDesign, layout: fractionDesign.layout(), label: 'Fraction equality' },
+    ], 2).changeOperand(1, 'B', 4).changeOperand(1, 'A', 2)
+    const mixedItem = {
+      ...mixed.toItem({ title: 'Mixed practice', kind: 'Worksheet' }),
+      description: details.description, category: details.category,
+    }
+    const invalid = structuredClone(mixedItem)
+    invalid.problems[1].sourceIndex = 2
+    assert.equal((await publish(invalid)).status, 400)
+    assert.equal((await publish(mixedItem)).status, 200)
+    const mixedListing = (await request(api, 'workspace')).data.published.find(item => item.title === mixedItem.title)
+    const mixedCopy = Worksheet.fromItem(copyCatalogItem(mixedListing))
+    assert.deepEqual(mixedCopy.answerKey.solutions, [16, true])
+    assert.deepEqual(mixedCopy.problems.map(problem => problem.sourceIndex), [0, 1])
   } finally {
     api.close()
     await rm(directory, { recursive: true, force: true })
