@@ -113,12 +113,32 @@ export default function useWorksheetController() {
     setShowAnswers(false)
   }
 
-  // Opens a library or catalog item in the worksheet workshop.
-  function useTemplate(item) {
+  // Opens a worksheet or catalog template in the worksheet workshop.
+  function openInWorksheetGenerator(item) {
     try {
       const next = profile?.openSavedWork(item.id) || Worksheet.fromItem(item)
       openWorksheet(next, item.title || item.name, savedDesigns.find(entry => entry.id === item.id))
       navigate('Create worksheet')
+    } catch (error) {
+      setError(error.message)
+      toast(error.message)
+    }
+  }
+
+  function openSavedWork(item) {
+    if (item.kind !== 'Problem design') {
+      openInWorksheetGenerator(item)
+      return
+    }
+
+    try {
+      const template = ProblemTemplate.fromItem(item)
+      const nextTitle = item.title || item.name
+      setTemplate(template)
+      setDesignTitle(nextTitle)
+      setEditorSavedDesign({ id: item.id, template, title: nextTitle })
+      setSelectedObject(template.canvasItems.find(element => element instanceof Operand)?.id || '')
+      navigate('Design a Problem')
     } catch (error) {
       setError(error.message)
       toast(error.message)
@@ -494,10 +514,11 @@ export default function useWorksheetController() {
   }
   return {
     page, design, designTitle, setDesignTitle, title, setTitle, count, setCount, problems,
+    openSavedWork, useTemplate: openInWorksheetGenerator,
     worksheetTemplate: worksheet.template, setWorksheetPresentation, regenerateWorksheet,
     worksheetDesignSelection, selectWorksheetDesign,
     savedDesignOptions: savedDesigns.map(item => ({ value: savedDesignKey(item.id), label: item.title || item.name })),
     temporaryDesignOption: temporaryDesign && { value: temporaryDesignKey, label: temporaryDesign.title.trim() || 'Untitled problem' },
-    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, useTemplate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
+    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }

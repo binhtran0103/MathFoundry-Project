@@ -201,6 +201,11 @@ export class ProblemTemplate {
     return { ...this, version: 2 }
   }
 
+  // Restores a stored design or builds one from older item metadata.
+  static fromItem(item) {
+    return item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+  }
+
   // Creates a template with operand settings suited to the catalog item.
   static fromCatalog(item) {
     const { operator, name, grade, tags } = item
@@ -279,7 +284,7 @@ export class Worksheet {
 
   // Restores a saved worksheet or generates one from a catalog item.
   static fromItem(item) {
-    const template = item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+    const template = ProblemTemplate.fromItem(item)
     const layout = Array.isArray(item.layout) ? item.layout : { ...template.layout(), ...item.layout }
     let worksheet
     if (item.problems) {
