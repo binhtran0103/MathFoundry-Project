@@ -13,7 +13,21 @@ export default function WorksheetGeneratorView({ controller }) {
     const items = Array.isArray(layout) ? layout : layout.items || worksheetTemplate.canvasItems
     const sourceWidth = Array.isArray(layout) ? 700 : layout.canvasWidth || 700
     const sourceHeight = Array.isArray(layout) ? 420 : layout.canvasHeight || 420
-    const objects = items.filter(item => item.type === 'operand' || item.type === 'operator' || item.type === 'answer' || item.type === 'bar').map(item => ({
+    // Expand each group in canvas coordinates so preview and print share its spacing.
+    const displayItems = items.flatMap(item => {
+      let parts = [item]
+      if (item.type === 'fraction') {
+        // Each 48px operand touches one edge of the centered 4px bar.
+        const offset = (48 + 4) / 2 / sourceHeight * 100
+        parts = [
+          { ...item.numerator, fractionPart: true, x: item.x, y: item.y - offset },
+          { type: 'bar', id: item.id, x: item.x, y: item.y, width: 72, height: 4 },
+          { ...item.denominator, fractionPart: true, x: item.x, y: item.y + offset },
+        ]
+      }
+      return parts
+    })
+    const objects = displayItems.filter(item => item.type === 'operand' || item.type === 'operator' || item.type === 'answer' || item.type === 'bar').map(item => ({
       ...item,
       sourceWidth: ['answer','bar'].includes(item.type) ? item.width || (item.type === 'bar' ? 160 : 120) : item.type === 'operand' ? 72 : 48,
       sourceHeight: ['answer','bar'].includes(item.type) ? item.height || (item.type === 'bar' ? 4 : 56) : item.type === 'operand' ? 48 : 48,
@@ -40,7 +54,7 @@ export default function WorksheetGeneratorView({ controller }) {
     return <div className={`problem ${worksheetTemplate.style}`} key={index}><span className="problem-number">{String(index+1).padStart(2,'0')}</span><div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
       const position = { left: `${(item.centerX - minX) / sceneWidth * 100}%`, top: `${(item.centerY - minY) / sceneHeight * 100}%`, width: `${item.sourceWidth / sceneWidth * 100}%`, height: `${item.sourceHeight / sceneHeight * 100}%`, '--token-font-size': `${18 / sceneWidth * 100}cqw` }
       return item.type === 'operand'
-        ? <div key={item.id} className="snapshot-token snapshot-operand" style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{operandSettings(worksheetTemplate,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
+        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{operandSettings(worksheetTemplate,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
         : item.type === 'operator'
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'

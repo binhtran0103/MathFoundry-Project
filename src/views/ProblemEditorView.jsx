@@ -5,7 +5,7 @@ import { symbols } from '../models/worksheet.js'
 // Renders the problem canvas, palette, and selected object settings.
 export default function ProblemEditorView({ controller }) {
   const { design, designTitle, setDesignTitle, selectedObject, dragPreview, canvasRef, canvasItems, setExpression,
-    addOperand, addOperator, selectCanvasItem, renameOperand, updateOperandSettings, beginCanvasDrag,
+    addOperand, addOperator, setFractionRelation, selectCanvasItem, renameOperand, updateOperandSettings, beginCanvasDrag,
     beginPaletteDrag, updateSelectedObject, resizeAnswerObject, removeCanvasItem } = controller
 
   // Renders the problem canvas and its object palette.
@@ -30,13 +30,16 @@ export default function ProblemEditorView({ controller }) {
             onClick={event => { if (event.detail === 0) selectCanvasItem(item.id) }}
             onContextMenu={event => { event.preventDefault(); removeCanvasItem(item.id) }}
           >
-            {item.type === 'operand' ? <span className="canvas-operand-id" title={item.value}>{item.value}</span> : item.type === 'bar' ? null : item.label}
+            {item.type === 'operand' ? <span className="canvas-operand-id" title={item.value}>{item.value}</span> : item.type === 'fraction' ?
+              <><span title={item.numerator.value}>{item.numerator.value}</span><i aria-hidden="true"/><span title={item.denominator.value}>{item.denominator.value}</span></>
+              : item.type === 'bar' ? null : item.label}
             {item.type === 'operand' && <small>Operand</small>}
           </button>)}
         </div>
       </div>
       <div className="builder-palette">
-        <button className="add-operand" onClick={addOperand}><Icon name="plus" size={16}/>Add operand</button>
+        <button className="add-operand" onClick={() => addOperand()}><Icon name="plus" size={16}/>Add operand</button>
+        <button onClick={() => addOperand('fraction')}>Add fraction</button>
         <button onClick={addOperator} onPointerDown={event => {
           const button = event.currentTarget
           if (button.hasPointerCapture(event.pointerId)) button.releasePointerCapture(event.pointerId)
@@ -46,6 +49,7 @@ export default function ProblemEditorView({ controller }) {
         </button>
         <button onPointerDown={event => beginPaletteDrag(event, 'answer:Answer')}>Answer<small>Blank space</small></button>
         <button onPointerDown={event => beginPaletteDrag(event, 'bar:—')}>Horizontal bar<small>Divider</small></button>
+        <button onPointerDown={event => beginPaletteDrag(event, 'bar:|')}>Vertical bar<small>Divider</small></button>
       </div>
       {dragPreview && <div className="canvas-drag-ghost" style={{ left: dragPreview.x, top: dragPreview.y }}>{dragPreview.label}</div>}
     </div>
@@ -64,6 +68,18 @@ export default function ProblemEditorView({ controller }) {
       settings = <p className="selection-hint">Select one canvas object to edit its settings.</p>
     } else if (item.type === 'operand') {
       settings = renderOperandSettings(item)
+    } else if (item.type === 'fraction') {
+      settings = <>
+        <h3>Numerator</h3>{renderOperandSettings(item.numerator)}
+        <h3>Denominator</h3>{renderOperandSettings(item.denominator)}
+        <label>Fraction constraint
+          <select value={item.relation} onChange={e => setFractionRelation(item.id, e.target.value)}>
+            <option value="any">Any nonzero denominator</option>
+            <option value="less">Numerator smaller than denominator</option>
+            <option value="greater">Numerator greater than denominator</option>
+          </select>
+        </label>
+      </>
     } else if (item.type === 'operator') {
       settings = <label>Operator
         <select value={item.value} onChange={e => updateSelectedObject(e.target.value)}>
@@ -79,9 +95,11 @@ export default function ProblemEditorView({ controller }) {
         </div>
       </>
     } else if (item.type === 'bar') {
+      const vertical = item.value === '|'
+      const dimension = vertical ? 'height' : 'width'
       settings = <>
         <p className="selection-hint">A visual divider only; it does not affect the expression.</p>
-        <label>Bar width<input aria-label="Divider width" type="number" min="40" max="600" value={item.width} onChange={e => resizeAnswerObject('width', e.target.value)}/></label>
+        <label>Bar {dimension}<input aria-label={`Divider ${dimension}`} type="number" min="40" max={vertical ? 400 : 600} value={item[dimension]} onChange={e => resizeAnswerObject(dimension, e.target.value)}/></label>
       </>
     } else {
       settings = <label>Display style

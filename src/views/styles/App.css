@@ -57,3 +57,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.canvas-object.fraction-object{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 4px 1fr;padding:0;gap:0}
+.fraction-object>span{overflow:hidden;text-overflow:ellipsis;text-align:center}
+.fraction-object>i{align-self:stretch;background:#637e50;border-radius:2px}
+.snapshot-fraction-operand input{text-align:center}

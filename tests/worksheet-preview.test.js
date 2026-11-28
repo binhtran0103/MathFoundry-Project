@@ -87,3 +87,36 @@ test('the worksheet switch reveals the current answers in the printable preview'
     await server.close()
   }
 })
+
+// Check the printable positions on a non-square canvas with unequal operand lengths.
+test('a fraction centers both worksheet values equally far above and below its bar', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: WorksheetGeneratorView } = await server.ssrLoadModule('/src/views/WorksheetGeneratorView.jsx')
+    const design = new ProblemTemplate().withElements([]).appendOperand(900, 'fraction')
+    const sheet = Worksheet.generate(design, 1, design.layout(900, 350))
+      .changeOperand(0, 'A', 7).changeOperand(0, 'B', 125)
+    const preview = WorksheetGeneratorView({ controller: {
+      worksheetTemplate: design, problems: sheet.problems, savedDesignOptions: [],
+    } })
+    const [group] = design.canvasItems
+    const position = id => findElement(preview, node => node.key === id).props.style
+    const numerator = position(group.numerator.id)
+    const denominator = position(group.denominator.id)
+    const bar = position(group.id)
+    assert.equal(numerator.left, bar.left)
+    assert.equal(denominator.left, bar.left)
+    assert.equal(numerator.height, denominator.height)
+    const above = parseFloat(bar.top) - parseFloat(numerator.top)
+    const below = parseFloat(denominator.top) - parseFloat(bar.top)
+    assert.ok(above > 0 && Math.abs(above - below) < 1e-9)
+    assert.equal(bar.width, numerator.width)
+    assert.ok(parseFloat(bar.height) < parseFloat(numerator.height))
+  } finally {
+    await server.close()
+  }
+})

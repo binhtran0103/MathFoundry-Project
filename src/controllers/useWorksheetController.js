@@ -145,7 +145,7 @@ export default function useWorksheetController() {
   // Changes the generation settings for the specified operand.
   function updateOperandSettings(id, patch) {
     setTemplate(current => current.with({
-      canvasItems: current.canvasItems.map(item => item.id === id ? item.withSettings(patch) : item),
+      canvasItems: current.mapOperand(id, operand => operand.withSettings(patch)),
     }))
   }
 
@@ -223,10 +223,10 @@ export default function useWorksheetController() {
   }
 
   // Adds an operand to the canvas and selects it for editing.
-  function addOperand() {
+  function addOperand(type = 'operand') {
     const width = canvasRef.current?.getBoundingClientRect().width
     if (!width) return
-    const next = design.appendOperand(width)
+    const next = design.appendOperand(width, type)
     const { id } = next.canvasItems.at(-1)
     revealElement.current = id
     setTemplate(next)
@@ -234,6 +234,12 @@ export default function useWorksheetController() {
     setError('')
   }
 
+  // Changes the comparison used when drawing both fraction operands.
+  function setFractionRelation(id, relation) {
+    setTemplate(current => current.with({
+      canvasItems: current.canvasItems.map(item => item.id === id ? item.with({ relation }) : item),
+    }))
+  }
   // Scrolls a newly added operand or operator into view.
   useEffect(() => {
     const id = revealElement.current
@@ -262,8 +268,9 @@ export default function useWorksheetController() {
         (type === 'style' && canvasItems.find(item => item.type === 'style'))
       const nodes = [...canvas.querySelectorAll('[data-canvas-id]')]
       const existing = replaced && nodes.find(node => node.dataset.canvasId === replaced.id)
-      const width = existing?.offsetWidth || ({ answer: 120, bar: 160, style: 108, operator: 48 })[type]
-      const height = existing?.offsetHeight || ({ answer: 56, bar: 4, style: 32, operator: 48 })[type]
+      const verticalBar = type === 'bar' && value === '|'
+      const width = existing?.offsetWidth || ({ answer: 120, bar: verticalBar ? 4 : 160, style: 108, operator: 48 })[type]
+      const height = existing?.offsetHeight || ({ answer: 56, bar: verticalBar ? 160 : 4, style: 32, operator: 48 })[type]
       const px = Math.max(width / 2, Math.min(bounds.width - width / 2, clientX - bounds.left))
       const py = Math.max(height / 2, Math.min(bounds.height - height / 2, clientY - bounds.top))
       const collision = nodes.some(node => {
@@ -301,9 +308,10 @@ export default function useWorksheetController() {
   function addOperator() {
     const bounds = canvasRef.current?.getBoundingClientRect()
     if (!bounds) return
-    const arithmetic = canvasItems.filter(item => item instanceof Operand || item instanceof Operator)
+    const isTerm = item => item?.type === 'operand' || item?.type === 'fraction'
+    const arithmetic = canvasItems.filter(item => isTerm(item) || item instanceof Operator)
       .sort((left, right) => left.x - right.x)
-    const rightIndex = arithmetic.findIndex((item, index) => item instanceof Operand && arithmetic[index - 1] instanceof Operand)
+    const rightIndex = arithmetic.findIndex((item, index) => isTerm(item) && isTerm(arithmetic[index - 1]))
     if (rightIndex === -1) {
       setError('Add an operand to open another gap, or drag the operator to a clear space on the canvas.')
     } else {
@@ -346,8 +354,8 @@ export default function useWorksheetController() {
     const collision = canvasItems.some(item => {
       let overlaps = false
       if (item.id !== selected.id) {
-        const otherWidth = ['answer','bar'].includes(item.type) ? item.width : item.type === 'operand' ? 72 : item.type === 'operator' ? 48 : 108
-        const otherHeight = ['answer','bar'].includes(item.type) ? item.height : item.type === 'style' ? 32 : 48
+        const otherWidth = item.width ?? (item.type === 'operand' ? 72 : item.type === 'operator' ? 48 : 108)
+        const otherHeight = item.height ?? (item.type === 'style' ? 32 : 48)
         const dx = Math.abs(cx - item.x * bounds.width / 100)
         const dy = Math.abs(cy - item.y * bounds.height / 100)
         overlaps = dx < (width + otherWidth) / 2 - 1 && dy < (height + otherHeight) / 2 - 1
@@ -355,7 +363,7 @@ export default function useWorksheetController() {
       return overlaps
     })
     if (collision) {
-      setError('That answer box size overlaps another object. Make it smaller or move it.')
+      setError('That size overlaps another object. Make it smaller or move it.')
     } else {
       setTemplate(current => current.with({ canvasItems: current.canvasItems.map(item => item.id === selected.id ? item.with({ [dimension]: value }) : item) }))
       setError('')
@@ -490,6 +498,6 @@ export default function useWorksheetController() {
     worksheetDesignSelection, selectWorksheetDesign,
     savedDesignOptions: savedDesigns.map(item => ({ value: savedDesignKey(item.id), label: item.title || item.name })),
     temporaryDesignOption: temporaryDesign && { value: temporaryDesignKey, label: temporaryDesign.title.trim() || 'Untitled problem' },
-    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, useTemplate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
+    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, setFractionRelation, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, useTemplate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }

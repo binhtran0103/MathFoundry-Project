@@ -1,3 +1,4 @@
+import { Fraction } from './fraction.js'
 import { Operand, OperandConstraint, Operator, StyleItem } from './problemElements.js'
 import { SolutionSolver } from './solution.js'
 
@@ -17,7 +18,7 @@ export const initialDesign = {
 
 // Looks up an operand's generation settings in current or legacy design data.
 export function operandSettings(design, name) {
-  const constraint = design.canvasItems?.find(item => item.type === 'operand' && item.value === name)?.constraint
+  const constraint = (design.operandItems ?? design.canvasItems)?.find(item => item.type === 'operand' && item.value === name)?.constraint
   let settings = constraint
   if (!settings) {
     settings = design.operands && Object.hasOwn(design.operands, name)
@@ -41,6 +42,8 @@ function makeElement(item, design) {
   let element
   if (item.type === 'operand') {
     element = new Operand({ ...item, constraint: item.constraint || operandSettings(design, item.value) })
+  } else if (item.type === 'fraction') {
+    element = new Fraction(item)
   } else if (item.type === 'operator') {
     element = new Operator(item)
   } else {
@@ -67,10 +70,30 @@ export class ProblemTemplate {
     const { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber } = design
     Object.assign(this, { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber })
     this.canvasItems = (canvasItems || defaultElements(design.operator || '+'))
-      .map(item => item instanceof Operand || item instanceof Operator || item instanceof StyleItem
+      .map(item => item instanceof Operand || item instanceof Operator || item instanceof StyleItem || item instanceof Fraction
         ? item
         : makeElement(item, { a, b, operands }))
     this.expressionEdited = design.expressionEdited ?? (design.rule !== this.layoutExpression())
+  }
+
+  // Includes both labels of a fraction in operand lookups and expression validation.
+  get operandItems() {
+    return this.canvasItems.flatMap(item => item instanceof Fraction ? [item.numerator, item.denominator] :
+      item instanceof Operand ? [item] : [])
+  }
+
+  // Updates an operand in place within its parent fraction or on the canvas.
+  mapOperand(id, update) {
+    return this.canvasItems.map(item => {
+      let next = item
+      if (item instanceof Fraction) {
+        const role = ['numerator', 'denominator'].find(key => item[key].id === id)
+        if (role) next = item.with({ [role]: update(item[role]) })
+      } else if (item instanceof Operand && item.id === id) {
+        next = update(item)
+      }
+      return next
+    })
   }
 
   // Copies the template with the supplied changes.
@@ -80,9 +103,9 @@ export class ProblemTemplate {
 
   // Builds an expression from operands and operators in canvas order.
   layoutExpression(elements = this.canvasItems) {
-    return elements.filter(item => item instanceof Operand || item instanceof Operator)
+    return elements.filter(item => item instanceof Operand || item instanceof Operator || item instanceof Fraction)
       .sort((left, right) => left.x - right.x)
-      .map(item => item.value).join(' ')
+      .map(item => item instanceof Fraction ? item.expression : item.value).join(' ')
   }
 
   // Updates canvas elements and refreshes the automatic expression.
@@ -92,18 +115,18 @@ export class ProblemTemplate {
 
   // Validates a new operand label and updates the template expression.
   renameOperand(id, input) {
-    const operand = this.canvasItems.find(item => item instanceof Operand && item.id === id)
+    const operand = this.operandItems.find(item => item.id === id)
     if (!operand) throw new Error('Select an operand to edit its ID.')
     const name = input.trim()
     if (!/^[A-Z][A-Z0-9]*$/i.test(name)) throw new Error('Start with a letter and use only letters and digits.')
     const next = name.toUpperCase()
     let template = this
     if (next !== operand.value) {
-      if (this.canvasItems.some(item => item instanceof Operand && item.value === next)) {
+      if (this.operandItems.some(item => item.value === next)) {
         throw new Error('That operand ID is already in use.')
       }
       template = this.with({
-        canvasItems: this.canvasItems.map(item => item === operand ? operand.with({ value: next }) : item),
+        canvasItems: this.mapOperand(id, item => item.with({ value: next })),
         rule: SolutionSolver.renameOperand(this.rule, operand.value, next),
       })
     }
@@ -111,24 +134,29 @@ export class ProblemTemplate {
   }
 
   // Adds an operand with an unused label and expands the canvas if needed.
-  appendOperand(width) {
-    const used = new Set(this.canvasItems.filter(item => item instanceof Operand).map(item => item.value))
+  appendOperand(width, type = 'operand') {
+    const used = new Set(this.operandItems.map(item => item.value))
     let position = this.nextOperandNumber || 1
-    while (used.has(operandLabel(position))) position++
+    function makeOperand() {
+      while (used.has(operandLabel(position))) position++
+      return new Operand({ id: crypto.randomUUID(), value: operandLabel(position++) })
+    }
+    const operand = makeOperand()
+    const element = type === 'fraction'
+      ? new Fraction({ id: crypto.randomUUID(), numerator: operand, denominator: makeOperand() })
+      : operand
     const rightEdge = this.canvasItems.reduce((right, item) => {
       const itemWidth = item.width ?? (item instanceof Operand ? 72 : item instanceof Operator ? 48 : 108)
       return Math.max(right, item.x * width / 100 + itemWidth / 2)
     }, 0)
     const center = rightEdge + 120
-    const nextWidth = Math.max(width, Math.ceil(center + 52))
+    const nextWidth = Math.max(width, Math.ceil(center + (element.width ?? 72) / 2 + 16))
     const existing = nextWidth === width ? this.canvasItems :
       this.canvasItems.map(item => item.with({ x: item.x * width / nextWidth }))
-    const operand = new Operand({
-      id: crypto.randomUUID(), value: operandLabel(position), x: center / nextWidth * 100, y: 50,
-    })
-    return this.withElements([...existing, operand]).with({
+    const placed = element.with({ x: center / nextWidth * 100, y: 50 })
+    return this.withElements([...existing, placed]).with({
       canvasWidth: nextWidth === width ? this.canvasWidth : nextWidth,
-      nextOperandNumber: position + 1,
+      nextOperandNumber: position,
     })
   }
 
@@ -139,17 +167,21 @@ export class ProblemTemplate {
 
   // Validates the operands and generates the requested number of problems.
   generateInstances(count, layout = this.layout()) {
-    const operands = this.canvasItems.filter(item => item instanceof Operand)
+    const operands = this.operandItems
     if (operands.length < 2) throw new Error('Add at least two operands to the problem canvas.')
     const referenced = SolutionSolver.operandNames(this.rule)
     const missing = operands.filter(item => !referenced.has(item.value)).map(item => item.value)
     if (missing.length) throw new Error('Expression order is missing ' + missing.join(', ') + '.')
-    return Array.from({ length: count }, () => this.generateInstance(operands, layout))
+    return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout))
   }
 
   // Draws operand values and calculates the answer for one problem.
   generateInstance(operands, layout) {
-    const values = Object.fromEntries(operands.map(operand => [operand.value, operand.regenerate()]))
+    const values = {}
+    for (const item of operands) {
+      if (item instanceof Fraction) Object.assign(values, item.generateValues())
+      else if (item instanceof Operand) Object.assign(values, { [item.value]: item.regenerate() })
+    }
     const problem = new ProblemInstance({ values }, this.rule, layout)
     return problem.withAnswer()
   }
@@ -257,11 +289,18 @@ export class Worksheet {
   // Edits or rerolls an operand and recalculates the affected answer.
   changeOperand(index, name, value) {
     const problem = this.problems[index]
-    const operand = this.template.canvasItems.find(item => item instanceof Operand && item.value === name)
-    const settings = operand || new Operand({ constraint: operandSettings(this.template, name) })
-    const nextValue = value === undefined ? settings.regenerate(problem.values[name]) : value === '' ? null : Number(value)
+    const fraction = this.template.canvasItems.find(item => item instanceof Fraction &&
+      (item.numerator.value === name || item.denominator.value === name))
+    let changes
+    if (fraction) {
+      changes = fraction.changeValue(problem.values, name, value)
+    } else {
+      const operand = new Operand({ constraint: operandSettings(this.template, name) })
+      const nextValue = value === undefined ? operand.regenerate(problem.values[name]) : value === '' ? null : Number(value)
+      changes = { [name]: nextValue }
+    }
     const problems = [...this.problems]
-    problems[index] = problem.withAnswer({ ...problem.values, [name]: nextValue })
+    problems[index] = problem.withAnswer({ ...problem.values, ...changes })
     return new Worksheet(this.template, problems, this.layout)
   }
 
@@ -275,15 +314,18 @@ export class Worksheet {
     const template = this.template.renameOperand(id, input)
     let worksheet = this
     if (template !== this.template) {
-      const previous = this.template.canvasItems.find(item => item.id === id).value
-      const next = template.canvasItems.find(item => item.id === id).value
+      const previous = this.template.operandItems.find(item => item.id === id).value
+      const next = template.operandItems.find(item => item.id === id).value
       const layouts = new Map()
       // Updates an operand label in a layout and reuses the result for shared layouts.
       const renameLayout = layout => {
         if (!layouts.has(layout)) {
           const items = Array.isArray(layout) ? layout : layout.items
           const renamed = items === this.template.canvasItems ? template.canvasItems : items?.map(item =>
-            item.type === 'operand' && item.value === previous ? { ...item, value: next } : item)
+            item.type === 'fraction' ? { ...item,
+              numerator: item.numerator.value === previous ? { ...item.numerator, value: next } : item.numerator,
+              denominator: item.denominator.value === previous ? { ...item.denominator, value: next } : item.denominator,
+            } : item.type === 'operand' && item.value === previous ? { ...item, value: next } : item)
           layouts.set(layout, Array.isArray(layout) ? renamed : { ...layout, items: renamed })
         }
         return layouts.get(layout)

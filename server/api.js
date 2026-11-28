@@ -116,11 +116,13 @@ function validDesign(design) {
       typeof design.expressionEdited === 'boolean' &&
       (design.nextOperandNumber == null ||
         (Number.isSafeInteger(design.nextOperandNumber) && design.nextOperandNumber >= 1))) {
-    const operands = design.canvasItems.filter(item => item.type === 'operand')
+    const elements = design.canvasItems.flatMap(item =>
+      item.type === 'fraction' ? [item, item.numerator, item.denominator] : [item])
+    const operands = elements.filter(item => item.type === 'operand')
     valid = operands.length >= 2 &&
       operands.every(item => /^[A-Z][A-Z0-9]*$/.test(item.value) && validOperand(item.constraint)) &&
       new Set(operands.map(item => item.value)).size === operands.length &&
-      new Set(design.canvasItems.map(item => item.id)).size === design.canvasItems.length
+      new Set(elements.map(item => item.id)).size === elements.length
   }
   return valid
 }
@@ -135,8 +137,12 @@ function validOperand(config) {
 // Checks the types and positions of saved canvas items.
 function validCanvas(items) {
   return Array.isArray(items) && items.every(item =>
-    typeof item?.id === 'string' && ['operand', 'operator', 'style', 'answer', 'bar'].includes(item.type) &&
-    typeof item.value === 'string' && Number.isFinite(item.x) && Number.isFinite(item.y) &&
+    typeof item?.id === 'string' && Number.isFinite(item.x) && Number.isFinite(item.y) &&
+    (item.type === 'fraction'
+      ? ['any', 'less', 'greater'].includes(item.relation) &&
+        [item.numerator, item.denominator].every(part => part?.type === 'operand' &&
+          typeof part.id === 'string' && typeof part.value === 'string' && validOperand(part.constraint))
+      : ['operand', 'operator', 'style', 'answer', 'bar'].includes(item.type) && typeof item.value === 'string') &&
     (item.width == null || Number.isFinite(item.width)) && (item.height == null || Number.isFinite(item.height)))
 }
 

@@ -115,6 +115,7 @@ export class StyleItem extends ProblemElement {
 
   // Returns the label for the presentation item.
   get label() {
-    return this.type === 'bar' ? '—' : this.value
+    const barLabel = this.value === '|' ? 'Vertical bar' : 'Horizontal bar'
+    return this.type === 'bar' ? barLabel : this.value
   }
 }
