@@ -61,3 +61,4 @@
 .fraction-object>span{overflow:hidden;text-overflow:ellipsis;text-align:center}
 .fraction-object>i{align-self:stretch;background:#637e50;border-radius:2px}
 .snapshot-fraction-operand input{text-align:center}
+.snapshot-token.snapshot-fraction-answer{font-size:inherit!important;font-variant-numeric:tabular-nums lining-nums}

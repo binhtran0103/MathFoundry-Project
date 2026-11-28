@@ -234,10 +234,10 @@ export default function useWorksheetController() {
     setError('')
   }
 
-  // Changes the comparison used when drawing both fraction operands.
-  function setFractionRelation(id, relation) {
+  // Updates the selected fraction’s answer space or generation constraint.
+  function updateFractionSettings(id, patch) {
     setTemplate(current => current.with({
-      canvasItems: current.canvasItems.map(item => item.id === id ? item.with({ relation }) : item),
+      canvasItems: current.canvasItems.map(item => item.id === id ? item.with(patch) : item),
     }))
   }
   // Scrolls a newly added operand or operator into view.
@@ -498,6 +498,6 @@ export default function useWorksheetController() {
     worksheetDesignSelection, selectWorksheetDesign,
     savedDesignOptions: savedDesigns.map(item => ({ value: savedDesignKey(item.id), label: item.title || item.name })),
     temporaryDesignOption: temporaryDesign && { value: temporaryDesignKey, label: temporaryDesign.title.trim() || 'Untitled problem' },
-    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, setFractionRelation, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, useTemplate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
+    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, publish, setPublish, help, setHelp, toast, navigate, useTemplate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }

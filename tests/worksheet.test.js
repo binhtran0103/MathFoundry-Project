@@ -140,3 +140,27 @@ test('generated problems can retain their values when the solution is unavailabl
   const repaired = sheet.changeOperand(0, 'B', 2)
   assert.deepEqual(repaired.answerKey.solutions, [sheet.problems[0].values.A / 2, null])
 })
+
+// Compare complete expressions before rounding their numeric answers for display.
+test('equality compares fractions and arithmetic on both sides', () => {
+  assert.equal(solveExpression('(A / B) = (C / D)', { A: 2, B: 3, C: 4, D: 6 }), true)
+  assert.equal(solveExpression('0.1 + 0.2 = 0.3', {}), true)
+  assert.equal(solveExpression('2 + 3 = 10 / 2 = 6 - 1', {}), true)
+  assert.equal(solveExpression('1 / 3 = 0.3333', {}), false)
+  assert.throws(() => solveExpression('1 =', {}))
+  assert.throws(() => solveExpression('1 = 2 = 3 / 0', {}))
+})
+
+// Changing the canvas operator creates an equality whose answer survives edits and saving.
+test('an equality worksheet restores a false answer and recalculates it after an edit', () => {
+  const base = new ProblemTemplate()
+  const design = base.withElements(base.canvasItems.map(item => item instanceof Operator
+    ? item.with({ value: '=' })
+    : item.withSettings({ mode: 'fixed', value: item.value === 'A' ? 2 : 3 })))
+  const sheet = Worksheet.generate(design, 1)
+  const record = sheet.toItem({ title: 'Check equality', kind: 'Worksheet' })
+  const restored = Worksheet.fromItem(JSON.parse(JSON.stringify(record)))
+  assert.equal(design.rule, 'A = B')
+  assert.equal(restored.answerKey.answerAt(0), false)
+  assert.equal(restored.changeOperand(0, 'B', 2).answerKey.answerAt(0), true)
+})

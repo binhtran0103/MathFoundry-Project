@@ -140,6 +140,7 @@ function validCanvas(items) {
     typeof item?.id === 'string' && Number.isFinite(item.x) && Number.isFinite(item.y) &&
     (item.type === 'fraction'
       ? ['any', 'less', 'greater'].includes(item.relation) &&
+        (item.answerPart == null || ['numerator', 'denominator'].includes(item.answerPart)) &&
         [item.numerator, item.denominator].every(part => part?.type === 'operand' &&
           typeof part.id === 'string' && typeof part.value === 'string' && validOperand(part.constraint))
       : ['operand', 'operator', 'style', 'answer', 'bar'].includes(item.type) && typeof item.value === 'string') &&
@@ -164,7 +165,7 @@ function validProblem(problem) {
   let valid = false
   if (problem && typeof problem === 'object') {
     const { a, b, answer, expression, layout, values } = problem
-    valid = (answer == null || Number.isFinite(answer)) &&
+    valid = (answer == null || Number.isFinite(answer) || typeof answer === 'boolean') &&
       (a == null || Number.isFinite(a)) && (b == null || Number.isFinite(b)) &&
       (expression == null || typeof expression === 'string') &&
       (layout == null || validLayout(layout)) &&

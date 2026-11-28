@@ -29,7 +29,7 @@ export class SolutionSolver extends AnswerKey {
   static solve(rule, operands) {
     if (typeof rule !== 'string') throw new Error('Complete the solution expression.')
     const normalized = rule.replace(/−/g, '-').toUpperCase()
-    const tokens = normalized.match(/[A-Z][A-Z0-9]*|\d+(?:\.\d+)?|[()+\-*/^]/g) || []
+    const tokens = normalized.match(/[A-Z][A-Z0-9]*|\d+(?:\.\d+)?|[()=+\-*/^]/g) || []
     if (tokens.join('') !== normalized.replace(/\s/g, '')) {
       throw new Error('Use operand labels, numbers, + − * / ^ and parentheses in the solution.')
     }
@@ -100,12 +100,25 @@ export class SolutionSolver extends AnswerKey {
       return value
     }
 
-    const result = expression()
+    let result = expression()
+    if (tokens[index] === '=') {
+      let left = result
+      result = true
+      while (tokens[index] === '=') {
+        index++
+        const right = expression()
+        const equal = Operator.execute('=', left, right)
+        result = result && equal
+        left = right
+      }
+    } else if (Number.isFinite(result) && Math.abs(result) < Number.MAX_VALUE / 10000) {
+      result = Math.round(result * 10000) / 10000
+    }
     if (index !== tokens.length) throw new Error('Check the expression. Use an operator between operands.')
-    if (!Number.isFinite(result)) {
+    if (typeof result === 'number' && !Number.isFinite(result)) {
       throw new Error('Check the solution expression and operand values.')
     }
-    return Math.abs(result) < Number.MAX_VALUE / 10000 ? Math.round(result * 10000) / 10000 : result
+    return result
   }
 
   // Builds an answer key from current problem values.

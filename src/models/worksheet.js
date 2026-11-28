@@ -170,7 +170,9 @@ export class ProblemTemplate {
     const operands = this.operandItems
     if (operands.length < 2) throw new Error('Add at least two operands to the problem canvas.')
     const referenced = SolutionSolver.operandNames(this.rule)
-    const missing = operands.filter(item => !referenced.has(item.value)).map(item => item.value)
+    const blanks = new Set(this.canvasItems.filter(item => item instanceof Fraction && item.answerPart)
+      .map(item => item[item.answerPart].id))
+    const missing = operands.filter(item => !blanks.has(item.id) && !referenced.has(item.value)).map(item => item.value)
     if (missing.length) throw new Error('Expression order is missing ' + missing.join(', ') + '.')
     return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout))
   }

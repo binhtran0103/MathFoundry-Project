@@ -120,3 +120,40 @@ test('a fraction centers both worksheet values equally far above and below its b
     await server.close()
   }
 })
+
+// Both answer slots use the teacher's formula and survive a save/load cycle.
+test('the fraction answer space shows the algebraic solution only on the answer key', async () => {
+  const server = await createServer({
+    configFile: false, cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: WorksheetGeneratorView } = await server.ssrLoadModule('/src/views/WorksheetGeneratorView.jsx')
+    const base = new ProblemTemplate().withElements([]).appendOperand(700, 'fraction').appendOperand(700, 'fraction')
+    const [left, right] = base.canvasItems
+    const fixed = (operand, value) => operand.withSettings({ mode: 'fixed', value })
+    for (const answerPart of ['numerator', 'denominator']) {
+      const topBlank = answerPart === 'numerator'
+      const design = base.withElements([
+        left.with({ numerator: fixed(left.numerator, 1), denominator: fixed(left.denominator, 2) }),
+        new ProblemTemplate().canvasItems[1].with({ value: '=', x: (left.x + right.x) / 2 }),
+        right.with({ answerPart, numerator: fixed(right.numerator, 2), denominator: fixed(right.denominator, 4) }),
+      ]).with({ rule: topBlank ? 'A * D / B' : 'C * B / A', expressionEdited: true })
+      const record = Worksheet.generate(design, 1).toItem({ title: 'Missing fraction part', kind: 'Worksheet' })
+      const sheet = Worksheet.fromItem(JSON.parse(JSON.stringify(record)))
+      assert.equal(Object.hasOwn(sheet.problems[0].values, right[answerPart].value), false)
+      for (const answers of [false, true]) {
+        const view = WorksheetGeneratorView({ controller: {
+          worksheetTemplate: sheet.template, problems: sheet.problems, savedDesignOptions: [],
+          answers, answerKey: answers ? sheet.answerKey : null,
+        } })
+        const space = findElement(view, node => node.key === right[answerPart].id)
+        assert.match(space.props.className, /snapshot-answer-space/)
+        assert.equal(space.props.children, answers ? (topBlank ? 2 : 4) : null)
+        assert.equal(findElement(view, node => node.props.className === 'snapshot-answer'), undefined)
+      }
+    }
+  } finally {
+    await server.close()
+  }
+})

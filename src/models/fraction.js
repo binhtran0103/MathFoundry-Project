@@ -29,23 +29,38 @@ function draw(range, nonzero, previous) {
 export class Fraction extends ProblemElement {
   type = 'fraction'
 
-  constructor({ numerator, denominator, relation = 'any', ...element }) {
+  constructor({ numerator, denominator, relation = 'any', answerPart = null, ...element }) {
     super({ ...element, width: 72, height: 100 })
     this.numerator = new Operand(numerator)
     this.denominator = new Operand(denominator)
     this.relation = relation
+    this.answerPart = answerPart
   }
 
   get label() {
-    return `Fraction ${this.numerator.value} over ${this.denominator.value}`
+    return `Fraction ${this.answerPart === 'numerator' ? 'blank' : this.numerator.value} over ${this.answerPart === 'denominator' ? 'blank' : this.denominator.value}`
   }
 
   get expression() {
     return `(${this.numerator.value} / ${this.denominator.value})`
   }
 
+  // Draws only the visible part when the other slot holds the worksheet answer.
+  generateValues(options = {}) {
+    let values
+    if (this.answerPart) {
+      const role = this.answerPart === 'numerator' ? 'denominator' : 'numerator'
+      const operand = this[role]
+      const range = domain(options[role] ?? operand.constraint)
+      values = { [operand.value]: draw(range, role === 'denominator', options.previous?.[operand.value]) }
+    } else {
+      values = this.generatePair(options)
+    }
+    return values
+  }
+
   // Restricts the denominator first so every draw has an eligible numerator.
-  generateValues({ numerator, denominator, previous } = {}) {
+  generatePair({ numerator, denominator, previous } = {}) {
     const top = domain(numerator ?? this.numerator.constraint)
     const bottom = domain(denominator ?? this.denominator.constraint)
     if (this.relation === 'less') bottom.min = Math.max(bottom.min, top.min + 1)
@@ -61,6 +76,7 @@ export class Fraction extends ProblemElement {
   changeValue(values, name, input) {
     const options = { previous: values }
     for (const role of ['numerator', 'denominator']) {
+      if (role === this.answerPart) continue
       const label = this[role].value
       if (label !== name || input !== undefined) {
         const value = label === name ? input : values[label]

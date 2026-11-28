@@ -19,10 +19,14 @@ export default function WorksheetGeneratorView({ controller }) {
       if (item.type === 'fraction') {
         // Each 48px operand touches one edge of the centered 4px bar.
         const offset = (48 + 4) / 2 / sourceHeight * 100
+        const slot = (role, y) => ({
+          ...item[role], fractionPart: true, x: item.x, y, width: 72, height: 48,
+          type: item.answerPart === role ? 'answer' : 'operand',
+        })
         parts = [
-          { ...item.numerator, fractionPart: true, x: item.x, y: item.y - offset },
+          slot('numerator', item.y - offset),
           { type: 'bar', id: item.id, x: item.x, y: item.y, width: 72, height: 4 },
-          { ...item.denominator, fractionPart: true, x: item.x, y: item.y + offset },
+          slot('denominator', item.y + offset),
         ]
       }
       return parts
@@ -49,7 +53,8 @@ export default function WorksheetGeneratorView({ controller }) {
   function renderWorksheetProblem(problem, index) {
     const { objects, minX, minY, sceneWidth, sceneHeight } = worksheetScenes[index]
     const { values } = problem
-    const answer = answers ? answerKey.answerAt(index) : null
+    const solution = answers ? answerKey.answerAt(index) : null
+    const answer = typeof solution === 'boolean' ? (solution ? 'True' : 'False') : solution
     const showFallback = answer != null && !objects.some(item => item.type === 'answer')
     return <div className={`problem ${worksheetTemplate.style}`} key={index}><span className="problem-number">{String(index+1).padStart(2,'0')}</span><div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
       const position = { left: `${(item.centerX - minX) / sceneWidth * 100}%`, top: `${(item.centerY - minY) / sceneHeight * 100}%`, width: `${item.sourceWidth / sceneWidth * 100}%`, height: `${item.sourceHeight / sceneHeight * 100}%`, '--token-font-size': `${18 / sceneWidth * 100}cqw` }
@@ -58,7 +63,7 @@ export default function WorksheetGeneratorView({ controller }) {
         : item.type === 'operator'
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'
-            ? <div key={item.id} className="snapshot-token snapshot-answer-space" style={position}>{answer}</div>
+            ? <div key={item.id} className={'snapshot-token snapshot-answer-space' + (item.fractionPart ? ' snapshot-fraction-answer' : '')} style={position}>{answer}</div>
             : <div key={item.id} className="snapshot-token snapshot-bar" style={position}/>
     })}</div></div>{showFallback && <div className="snapshot-answer">Answer {answer}</div>}</div>
   }
@@ -71,8 +76,10 @@ export default function WorksheetGeneratorView({ controller }) {
   let heightFit = Infinity
   worksheetScenes.forEach(({ objects, sceneWidth, sceneHeight }, index) => {
     for (const item of objects) {
-      if (item.type !== 'operand') continue
-      const length = String(problems[index].values[item.value] ?? '').length
+      const fractionAnswer = item.fractionPart && item.type === 'answer'
+      if (item.type !== 'operand' && !fractionAnswer) continue
+      const value = fractionAnswer ? answerKey?.answerAt(index) : problems[index].values[item.value]
+      const length = String(value ?? '').length
       // Reserve 0.7 em per character for tabular digits, signs, and decimal points.
       const fit = Math.min(item.sourceHeight, item.sourceWidth / (0.7 * Math.max(1, length)))
       widthFit = Math.min(widthFit, fit / sceneWidth)

@@ -1,4 +1,4 @@
-export const symbols = { '+': '+', '-': '−', '*': '×', '/': '÷', '^': '^' }
+export const symbols = { '+': '+', '-': '−', '*': '×', '/': '÷', '^': '^', '=': '=' }
 
 const operations = {
   // Adds the two operands.
@@ -11,6 +11,13 @@ const operations = {
   '/': (left, right) => {
     if (right === 0) throw new Error('Division by zero. Change the divisor or its range.')
     return left / right
+  },
+  // Compares integers exactly and allows floating-point roundoff in decimal results.
+  '=': (left, right) => {
+    if (!Number.isFinite(left) || !Number.isFinite(right)) throw new Error('Both sides of an equality must be finite.')
+    const decimal = !Number.isInteger(left) || !Number.isInteger(right)
+    const tolerance = decimal ? Number.EPSILON * Math.max(Math.abs(left), Math.abs(right)) : 0
+    return Math.abs(left - right) <= tolerance
   },
   // Raises the left operand to the right operand's power.
   '^': (left, right) => left ** right,
