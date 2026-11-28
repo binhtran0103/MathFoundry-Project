@@ -7,6 +7,7 @@ import { Readable } from 'node:stream'
 import test from 'node:test'
 import { createApi } from '../server/api.js'
 import { catalogDetails, copyCatalogItem, filterCatalog } from '../src/models/catalog.js'
+import { saveBrowserWork } from '../src/models/library.js'
 import { initialDesign, ProblemTemplate, Worksheet } from '../src/models/worksheet.js'
 
 const credentials = { password: 'classroom-secret-123' }
@@ -52,6 +53,80 @@ test('catalog search combines keywords, category, grade, and content type', () =
   assert.deepEqual(filterCatalog(items, filters), [problem])
   assert.deepEqual(filterCatalog(items, { ...filters, tab: 'Worksheets', search: 'mixed practice' }), [worksheet])
   assert.deepEqual(filterCatalog(items, { ...filters, category: 'Addition' }), [])
+})
+
+test('browser saves preserve the existing item when overwrite is cancelled', () => {
+  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const previous = { id: 'original', title: 'Practice', kind: 'Problem design', version: 1 }
+  const worksheet = { id: 'worksheet', title: 'Practice', kind: 'Worksheet' }
+  const incoming = { ...previous, id: 'incoming', title: 'practice', version: 2 }
+  let stored = JSON.stringify([previous, worksheet])
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => stored, setItem: (_, value) => { stored = value } },
+  })
+  try {
+    const cancelled = saveBrowserWork(incoming, (item, matches) => {
+      assert.equal(item, incoming)
+      assert.deepEqual(matches, [previous])
+      return false
+    })
+    assert.equal(cancelled, undefined)
+    assert.deepEqual(JSON.parse(stored), [previous, worksheet])
+    const replaced = saveBrowserWork(incoming, () => true)
+    assert.equal(replaced.savedItem.id, previous.id)
+    assert.deepEqual(JSON.parse(stored), [{ ...incoming, id: previous.id }, worksheet])
+  } finally {
+    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
+test('saving a same-type library name requires confirmation and replaces the existing version', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-library-'))
+  const api = createApi(join(directory, 'library.sqlite'))
+  try {
+    const owner = await request(api, 'register', {
+      method: 'POST', body: { ...credentials, name: 'Ms. Silva', email: 'silva@example.test' },
+    })
+    const sheet = Worksheet.generate(new ProblemTemplate(), 1).changeOperand(0, 'A', 25)
+    const published = { ...sheet.toItem({ title: 'Practice', kind: 'Worksheet' }),
+      description: details.description, category: details.category }
+    const save = (item, options) => request(api, 'library', {
+      method: 'POST', account: owner, body: { item, ...options },
+    })
+    assert.equal((await save(published, { publish: true })).status, 200)
+    const template = sheet.toItem({ title: 'Practice', kind: 'Problem design' })
+    assert.equal((await save(template)).status, 200)
+    const duplicate = sheet.changeOperand(0, 'A', 40).toItem({ title: '  PRACTICE  ', kind: 'Worksheet' })
+    const conflict = await save(duplicate)
+    assert.equal(conflict.status, 409)
+    assert.deepEqual(conflict.data.conflicts, [{ id: published.id, title: published.title }])
+
+    const unrelatedConfirmation = await save(duplicate, { overwriteIds: [template.id] })
+    assert.equal(unrelatedConfirmation.status, 409)
+    const before = (await request(api, 'workspace', { account: owner })).data
+    assert.equal(before.saved.find(item => item.id === published.id).problems[0].values.A, 25)
+
+    const overwritten = await save(duplicate, { overwriteIds: [published.id] })
+    assert.equal(overwritten.status, 200)
+    assert.deepEqual(new Set(overwritten.data.saved.map(item => item.id)), new Set([published.id, template.id]))
+    assert.equal(overwritten.data.saved.find(item => item.id === published.id).problems[0].values.A, 40)
+    assert.equal(overwritten.data.published.find(item => item.publicationId === published.id).problems[0].values.A, 25)
+
+    const templateCopy = sheet.changeOperand(0, 'A', 65).toItem({ title: 'Practice', kind: 'Problem design' })
+    assert.equal((await save(templateCopy)).status, 409)
+    const templateUpdated = await save(templateCopy, { overwriteIds: [template.id] })
+    assert.equal(templateUpdated.status, 200)
+    assert.equal(templateUpdated.data.saved.find(item => item.id === template.id).problems[0].values.A, 65)
+
+    const unpublished = await request(api, `catalog/${published.id}`, { method: 'DELETE', account: owner })
+    assert.equal(unpublished.status, 200)
+    assert.equal(unpublished.data.saved.find(item => item.id === published.id).problems[0].values.A, 40)
+  } finally {
+    api.close()
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 test('catalog snapshots persist, remain editable only by their owner, and support independent copies', async () => {

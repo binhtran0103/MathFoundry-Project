@@ -13,9 +13,25 @@ const itemIdPattern = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i
 // Represents an API error with an HTTP status.
 class RequestError extends Error {
   // Stores the status and message for the error response.
-  constructor(status, message) {
+  constructor(status, message, conflicts) {
     super(message)
     this.status = status
+    this.conflicts = conflicts
+  }
+}
+
+function overwriteIdsFrom(body) {
+  const ids = body.overwriteIds ?? []
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && itemIdPattern.test(id))) {
+    throw new RequestError(400, 'Choose valid library items to overwrite.')
+  }
+  return ids
+}
+
+function checkNameConflict(result) {
+  if (result.conflicts) {
+    throw new RequestError(409, 'You already saved work with this name and type.',
+      result.conflicts.map(({ id, title }) => ({ id, title })))
   }
 }
 
@@ -285,8 +301,10 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       } else if (managePublication) {
         let details
         let replacement
+        let overwriteIds
         if (method === 'PATCH') {
           const body = await readJson(request)
+          overwriteIds = overwriteIdsFrom(body)
           replacement = body.item
           if (replacement != null) {
             validateItem(replacement)
@@ -295,18 +313,23 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
           details = publicationDetails(body, replacement?.tags)
         }
         if (!store.getUser(tokenHash, Date.now())) throw new RequestError(401, 'Sign in again to manage your publication.')
-        const changed = method === 'PATCH'
-          ? store.editPublication(user.id, publicationId, details, replacement)
-          : store.unpublish(user.id, publicationId)
-        if (!changed) throw new RequestError(404, 'This publication could not be found in your account.')
+        const result = method === 'PATCH'
+          ? store.editPublication(user.id, publicationId, details, replacement, overwriteIds)
+          : { changed: store.unpublish(user.id, publicationId) }
+        checkNameConflict(result)
+        if (!result.changed) throw new RequestError(404, 'This publication could not be found in your account.')
       } else if (method === 'DELETE') {
         store.removeItem(user.id, itemId)
       } else {
-        const { item, publish } = await readJson(request)
+        const body = await readJson(request)
+        const { item, publish } = body
         validateItem(item)
         if (!store.getUser(tokenHash, Date.now())) throw new RequestError(401, 'Sign in again to save your work.')
         const record = publish === true ? { ...item, ...publicationDetails(item, item.tags) } : item
-        if (!store.saveItem(user.id, record, publish === true, Date.now())) {
+        const result = store.saveItem(user.id, record, publish === true, Date.now(), overwriteIdsFrom(body))
+        checkNameConflict(result)
+        if (result.idConflict) throw new RequestError(409, 'This item has already been saved under a different name.')
+        if (!result.changed) {
           const kind = item.kind === 'Worksheet' ? 'worksheets' : 'problem templates'
           throw new RequestError(409, `Your account has reached the storage limit for ${kind}. Delete a private item of the same type to free a slot.`)
         }
@@ -321,7 +344,9 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       const pathname = request.url?.split('?')[0]
       if (!pathname?.startsWith('/api/')) return next()
       handle(request, response, pathname).catch(error => {
-        if (error instanceof RequestError) return send(response, error.status, { error: error.message })
+        if (error instanceof RequestError) {
+          return send(response, error.status, { error: error.message, conflicts: error.conflicts })
+        }
         console.error(error)
         send(response, 500, { error: 'MathFoundry could not complete the request.' })
       })

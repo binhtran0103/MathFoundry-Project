@@ -3,10 +3,17 @@ import { ProblemTemplate, Worksheet } from '../models/worksheet.js'
 import { Operand, Operator, StyleItem } from '../models/problemElements.js'
 import { User } from '../models/user.js'
 import { catalogDetails, copyCatalogItem, examples, filterCatalog } from '../models/catalog.js'
+import { libraryNameMatches, saveBrowserWork } from '../models/library.js'
 import { read, write } from '../models/storage.js'
 import { workspaceRequest } from '../models/workspaceApi.js'
 
 const savedDesignKey = id => `saved:${id}`
+
+function confirmOverwrite(item, matches) {
+  const kind = item.kind.toLowerCase()
+  const existing = matches.length === 1 ? `the saved ${kind}` : `all ${matches.length} saved ${kind}s`
+  return window.confirm(`Overwrite ${existing} named “${matches[0].title || matches[0].name}” with this version?`)
+}
 
 function defaultWorksheet() {
   return Worksheet.generate(new ProblemTemplate(), 12)
@@ -99,10 +106,46 @@ export default function useWorksheetController() {
     return workspaceRequest(path, { ...options, accountId: profile.id })
   }
 
+  async function writeAccountWork(item, path, method, body) {
+    let result
+    let overwriteIds = []
+    let cancelled = false
+    while (!result && !cancelled) {
+      try {
+        result = await accountRequest(path, { method, body: { ...body, overwriteIds } })
+        setWorkspace(result)
+      } catch (error) {
+        if (!error.conflicts?.length) throw error
+        cancelled = !confirmOverwrite(item, error.conflicts)
+        overwriteIds = error.conflicts.map(match => match.id)
+      }
+    }
+    return result
+  }
+
   // Saves guest work in the browser and updates the displayed library.
   function updateGuestLibrary(items) {
     write('mf-saved', items)
     setGuestItems(items)
+  }
+
+  async function saveLibraryWork(item, publish) {
+    let savedItem
+    if (profile) {
+      const nextWorkspace = await writeAccountWork(item, 'library', 'POST', { item, publish })
+      if (nextWorkspace) {
+        savedItem = libraryNameMatches(nextWorkspace.saved, item)[0]
+        setCatalogError('')
+      }
+    } else {
+      if (publish) throw new Error('Sign in to publish to the catalog.')
+      const result = saveBrowserWork(item, confirmOverwrite)
+      if (result) {
+        savedItem = result.savedItem
+        setGuestItems(result.items)
+      }
+    }
+    return savedItem
   }
 
   // Opens the account dialog and clears the previous error.
@@ -553,8 +596,9 @@ export default function useWorksheetController() {
       const details = catalogDetails(Object.fromEntries(new FormData(form)))
       if (publication && !publication.replace) {
         runStorageAction(async () => {
-          const nextWorkspace = await accountRequest(`catalog/${publication.item.publicationId}`, { method: 'PATCH', body: details })
-          setWorkspace(nextWorkspace)
+          const nextWorkspace = await writeAccountWork({ ...details, kind: publication.item.kind },
+            `catalog/${publication.item.publicationId}`, 'PATCH', details)
+          if (!nextWorkspace) return
           if (editingPublication?.id === publication.item.id) {
             setEditingPublication(nextWorkspace.published.find(item => item.id === publication.item.id))
           }
@@ -600,29 +644,28 @@ export default function useWorksheetController() {
         if (details) Object.assign(item, details)
         else if (copyId?.current) item.id = copyId.current
         request = runStorageAction(async () => {
+          let savedItem
           if (profile && replacement) {
             item.id = replacement.publicationId
-            const nextWorkspace = await accountRequest(`catalog/${item.id}`, { method: 'PATCH', body: { ...details, item } })
-            setWorkspace(nextWorkspace)
-            setEditingPublication(nextWorkspace.published.find(entry => entry.publicationId === item.id))
-            setCatalogError('')
-          } else if (profile) {
-            setWorkspace(await accountRequest('library', { method: 'POST', body: { item, publish: Boolean(details) } }))
-            setCatalogError('')
+            const nextWorkspace = await writeAccountWork(item, `catalog/${item.id}`, 'PATCH', { ...details, item })
+            if (nextWorkspace) {
+              savedItem = item
+              setEditingPublication(nextWorkspace.published.find(entry => entry.publicationId === item.id))
+              setCatalogError('')
+            }
           } else {
-            if (details) throw new Error('Sign in to publish to the catalog.')
-            updateGuestLibrary([item, ...guestItems])
+            savedItem = await saveLibraryWork(item, Boolean(details))
           }
+          if (!savedItem) return
           if (!details) {
             if (copyId) copyId.current = null
             if (inEditor && kind === 'Problem design') {
-              setEditorSavedDesign({ id: item.id, template: design, title: designTitle })
+              setEditorSavedDesign({ id: savedItem.id, template: design, title: designTitle })
             }
           }
           setModal(null)
-          const message = replacement ? 'Catalog publication updated.' : details
-            ? `${kind} published to the catalog.` : `${kind} saved to your library.`
-          toast(message)
+          toast(replacement ? 'Catalog publication updated.' : details
+            ? `${kind} published to the catalog.` : `${kind} saved to your library.`)
         })
       } catch (error) {
         setError(error.message)
@@ -636,7 +679,7 @@ export default function useWorksheetController() {
       if (profile) {
         setWorkspace(await accountRequest(`library/${id}`, { method: 'DELETE' }))
       } else {
-        updateGuestLibrary(guestItems.filter(item => item.id !== id))
+        updateGuestLibrary(read('mf-saved', []).filter(item => item.id !== id))
       }
       toast('Removed from your library.')
     }, toast)
@@ -666,11 +709,15 @@ export default function useWorksheetController() {
   // Copies eligible browser-saved items into the signed-in library.
   function importBrowserWork() {
     return runStorageAction(async () => {
+      let imported = false
       for (const item of importable) {
-        setWorkspace(await accountRequest('library', { method: 'POST', body: { item, publish: false } }))
+        const result = await writeAccountWork(item, 'library', 'POST', {
+          item: { ...item, importedBrowserItemId: item.id }, publish: false,
+        })
+        if (result) imported = true
       }
-      toast('Browser work copied to your private library.')
-    })
+      if (imported) toast('Browser work copied to your private library.')
+    }, toast)
   }
   // Removes a canvas object and clears its selection when needed.
   function removeCanvasItem(id) {

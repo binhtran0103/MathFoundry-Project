@@ -13,6 +13,6 @@ export async function workspaceRequest(path, { method = 'GET', body, accountId, 
     throw new Error('The account service is unavailable.')
   }
   const data = await response.json()
-  if (!response.ok) throw new Error(data.error)
+  if (!response.ok) throw Object.assign(new Error(data.error), { conflicts: data.conflicts })
   return data
 }
