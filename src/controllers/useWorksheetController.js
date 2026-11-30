@@ -8,6 +8,20 @@ import { read, write } from '../models/storage.js'
 import { workspaceRequest } from '../models/workspaceApi.js'
 
 const savedDesignKey = id => `saved:${id}`
+const canvasGridSize = 8
+
+function snapCanvasCoordinate(value, size, objectCenters) {
+  let nearest = size / 2 + Math.round((value - size / 2) / canvasGridSize) * canvasGridSize
+  let distance = canvasGridSize / 2
+  for (const center of objectCenters) {
+    const offset = Math.abs(center - value)
+    if (offset <= distance) {
+      nearest = center
+      distance = offset
+    }
+  }
+  return nearest
+}
 
 function confirmOverwrite(item, matches) {
   const kind = item.kind.toLowerCase()
@@ -386,7 +400,7 @@ export default function useWorksheetController() {
     }
   }, [design])
   // Checks the drop position and applies a valid canvas change.
-  function commitCanvasDrop(payload, clientX, clientY) {
+  function commitCanvasDrop(payload, clientX, clientY, snapToGrid = false) {
     const canvas = canvasRef.current
     let id
     if (canvas) {
@@ -400,22 +414,35 @@ export default function useWorksheetController() {
       const verticalBar = type === 'bar' && value === '|'
       const width = existing?.offsetWidth || ({ answer: 120, bar: verticalBar ? 4 : 160, style: 108, operator: 48 })[type]
       const height = existing?.offsetHeight || ({ answer: 56, bar: verticalBar ? 160 : 4, style: 32, operator: 48 })[type]
-      const px = Math.max(width / 2, Math.min(bounds.width - width / 2, clientX - bounds.left))
-      const py = Math.max(height / 2, Math.min(bounds.height - height / 2, clientY - bounds.top))
-      const collision = nodes.some(node => {
-        let overlaps = false
-        if (node.dataset.canvasId !== replaced?.id) {
-          const rect = node.getBoundingClientRect()
-          const dx = Math.abs(px - (rect.left - bounds.left + rect.width / 2))
-          const dy = Math.abs(py - (rect.top - bounds.top + rect.height / 2))
-          overlaps = dx < (width + rect.width) / 2 - 1 && dy < (height + rect.height) / 2 - 1
-        }
-        return overlaps
+      const canvasWidth = canvas.clientWidth
+      const canvasHeight = canvas.clientHeight
+      const left = bounds.left + canvas.clientLeft
+      const top = bounds.top + canvas.clientTop
+      const clampX = x => Math.max(width / 2, Math.min(canvasWidth - width / 2, x))
+      const clampY = y => Math.max(height / 2, Math.min(canvasHeight - height / 2, y))
+      const rawX = clampX(clientX - left)
+      const rawY = clampY(clientY - top)
+      const others = nodes.filter(node => node !== existing).map(node => {
+        const rect = node.getBoundingClientRect()
+        return { x: rect.left - left + rect.width / 2, y: rect.top - top + rect.height / 2, width: rect.width, height: rect.height }
       })
-      if (collision) {
+      const overlaps = (x, y) => others.some(item =>
+        Math.abs(x - item.x) < (width + item.width) / 2 - 1 &&
+        Math.abs(y - item.y) < (height + item.height) / 2 - 1)
+      let px = rawX
+      let py = rawY
+      if (snapToGrid) {
+        const snappedX = clampX(snapCanvasCoordinate(rawX, canvasWidth, others.map(item => item.x)))
+        const snappedY = clampY(snapCanvasCoordinate(rawY, canvasHeight, others.map(item => item.y)))
+        if (!overlaps(snappedX, snappedY)) {
+          px = snappedX
+          py = snappedY
+        }
+      }
+      if (overlaps(px, py)) {
         setError('That position overlaps another object. Move it to a clear space.')
       } else {
-        const position = { x: px / bounds.width * 100, y: py / bounds.height * 100 }
+        const position = { x: px / canvasWidth * 100, y: py / canvasHeight * 100 }
         id = replaced?.id || crypto.randomUUID()
         const geometry = { id, value, ...position }
         let element
@@ -435,8 +462,9 @@ export default function useWorksheetController() {
 
   // Places an operator between adjacent operands.
   function addOperator() {
-    const bounds = canvasRef.current?.getBoundingClientRect()
-    if (!bounds) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const bounds = canvas.getBoundingClientRect()
     const isTerm = item => item?.type === 'operand' || item?.type === 'fraction'
     const arithmetic = canvasItems.filter(item => isTerm(item) || item instanceof Operator)
       .sort((left, right) => left.x - right.x)
@@ -447,8 +475,8 @@ export default function useWorksheetController() {
       const left = arithmetic[rightIndex - 1]
       const right = arithmetic[rightIndex]
       revealElement.current = commitCanvasDrop('operator',
-        bounds.left + (left.x + right.x) * bounds.width / 200,
-        bounds.top + (left.y + right.y) * bounds.height / 200)
+        bounds.left + canvas.clientLeft + (left.x + right.x) * canvas.clientWidth / 200,
+        bounds.top + canvas.clientTop + (left.y + right.y) * canvas.clientHeight / 200)
     }
   }
   // Starts dragging an existing canvas object.
@@ -521,7 +549,7 @@ export default function useWorksheetController() {
       } else {
         const bounds = canvasRef.current?.parentElement.getBoundingClientRect()
         if (bounds && event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom) {
-          commitCanvasDrop(drag.payload, event.clientX - drag.offsetX, event.clientY - drag.offsetY)
+          commitCanvasDrop(drag.payload, event.clientX - drag.offsetX, event.clientY - drag.offsetY, !event.shiftKey)
         }
       }
       setDragPreview(null)
@@ -731,6 +759,6 @@ export default function useWorksheetController() {
     worksheetSources: worksheet.sources, sourceOptions, addWorksheetSource, removeWorksheetSource, changeProblemSource,
     category, setCategory, catalogError, catalogLoading: loading || catalogRefreshing, refreshCatalog, ownPublications,
     catalogPreview, previewCatalogItem, openCatalogItem, publication, activePublication, openPublication, submitPublication, unpublish,
-    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
+    answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasGridSize, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }
