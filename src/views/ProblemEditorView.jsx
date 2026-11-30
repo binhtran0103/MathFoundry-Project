@@ -12,7 +12,7 @@ export default function ProblemEditorView({ controller }) {
   function renderProblemEditor() {
     return <div className="problem-builder">
       <div className="expression-card">
-        <div><strong>Expression Order</strong><small>Use each visible operand label in the solution expression.</small></div>
+        <div><strong>Expression Order</strong><small>Include the operand labels needed to calculate the answer.</small></div>
         <input aria-label="Expression Order" value={design.rule} onChange={event => setExpression(event.target.value)} placeholder="A + B + C"/>
       </div>
       <div className="builder-section-label">PROBLEM CANVAS</div>

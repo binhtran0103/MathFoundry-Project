@@ -128,7 +128,13 @@ test('expression parsing distinguishes adjacent operands from multi-letter label
   assert.equal(solveExpression('AA + B * C ^ 2', { AA: 1, B: 2, C: 3 }), 19)
   assert.equal(solveExpression('2 ^ 3 ^ 2', {}), 512)
   assert.throws(() => solveExpression('A B + AB', { A: 1, B: 2, AB: 3 }), /operator between operands/)
-  assert.throws(() => Worksheet.generate(new ProblemTemplate().appendOperand(700).with({ rule: 'A + B' }), 6), /missing C/)
+})
+
+test('worksheet expressions can omit operands from the canvas', () => {
+  const { template } = fixedAddition(3)
+  const sheet = Worksheet.generate(template.with({ rule: 'A + B' }), 1)
+  assert.deepEqual(sheet.problems[0].values, { A: 1, B: 1, C: 1 })
+  assert.equal(sheet.answerKey.answerAt(0), 2)
 })
 
 test('renaming a worksheet operand preserves its identity, values, and answer', () => {

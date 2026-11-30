@@ -77,7 +77,7 @@ export class ProblemTemplate {
     this.expressionEdited = design.expressionEdited ?? (design.rule !== this.layoutExpression())
   }
 
-  // Includes both labels of a fraction in operand lookups and expression validation.
+  // Includes both labels of a fraction in operand lookups.
   get operandItems() {
     return this.canvasItems.flatMap(item => item instanceof Fraction ? [item.numerator, item.denominator] :
       item instanceof Operand ? [item] : [])
@@ -190,9 +190,6 @@ export class ProblemTemplate {
   generateInstances(count, layout = this.layout()) {
     const operands = this.operandItems
     if (operands.length < 2) throw new Error('Add at least two operands to the problem canvas.')
-    const referenced = SolutionSolver.operandNames(this.rule)
-    const missing = this.visibleOperands.filter(item => !referenced.has(item.value)).map(item => item.value)
-    if (missing.length) throw new Error('Expression order is missing ' + missing.join(', ') + '.')
     const links = linkedOperands(this.canvasItems)
     return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout, links))
   }
