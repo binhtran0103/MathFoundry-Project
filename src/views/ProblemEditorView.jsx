@@ -4,7 +4,7 @@ import { symbols } from '../models/worksheet.js'
 
 // Renders the problem canvas, palette, and selected object settings.
 export default function ProblemEditorView({ controller }) {
-  const { design, designTitle, setDesignTitle, selectedObject, dragPreview, canvasRef, canvasGridSize, canvasItems, setExpression,
+  const { design, designTitle, setDesignTitle, selectedObject, dragPreview, canvasRef, canvasGridSize, canvasLayout, canvasItems, setExpression,
     addOperand, addOperator, updateFractionSettings, selectCanvasItem, renameOperand, updateOperandSettings, beginCanvasDrag,
     beginPaletteDrag, updateSelectedObject, resizeAnswerObject, removeCanvasItem } = controller
 
@@ -18,7 +18,9 @@ export default function ProblemEditorView({ controller }) {
       <div className="builder-section-label">PROBLEM CANVAS</div>
       <p className="canvas-help">Drag an Operator onto the canvas or click it to fill the next gap. Then choose the operation under Selected Object.</p>
       <div className="canvas-scroll" role="region" aria-label="Problem canvas" tabIndex={0}>
-        <div ref={canvasRef} className="problem-canvas freeform-canvas" style={{ width: design.canvasWidth, '--canvas-grid-size': canvasGridSize + 'px' }}>
+        <div ref={canvasRef} className="problem-canvas freeform-canvas" style={{
+          width: canvasLayout.canvasWidth, height: canvasLayout.canvasHeight, '--canvas-grid-size': canvasGridSize + 'px',
+        }}>
           {canvasItems.map(item => <button
             key={item.id}
             className={'canvas-object ' + item.type + '-object' + (selectedObject === item.id ? ' selected' : '')}

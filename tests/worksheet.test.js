@@ -51,6 +51,24 @@ test('a worksheet round trips with shared layout, operand settings, and editable
   assert.equal(restored.changeOperand(0, 'AB').answerKey.answerAt(0), 28)
 })
 
+test('a saved design keeps its worksheet canvas dimensions when reopened for editing', () => {
+  const template = new ProblemTemplate()
+  const sheet = Worksheet.generate(template, 6, template.layout(515, 280))
+  const saved = JSON.parse(JSON.stringify(sheet.toItem({ title: 'Custom canvas', kind: 'Problem design' })))
+  assert.equal(saved.design.canvasWidth, undefined)
+  assert.equal(saved.design.canvasHeight, undefined)
+
+  const reopened = ProblemTemplate.fromItem(saved)
+  assert.deepEqual(reopened.layout(), Worksheet.fromItem(saved).layout)
+  const expanded = reopened.appendOperand(reopened.layout().canvasWidth)
+  const layout = expanded.layout()
+  assert.ok(layout.canvasWidth > 515)
+  assert.equal(layout.canvasHeight, 280)
+  for (const [index, item] of reopened.canvasItems.entries()) {
+    assert.ok(Math.abs(layout.items[index].x * layout.canvasWidth - item.x * 515) < 1e-8)
+  }
+})
+
 test('mixed worksheets alternate designs and retain manual assignments across regeneration and storage', () => {
   const { template: addition } = fixedAddition(2)
   const { template: sum } = fixedAddition(3)

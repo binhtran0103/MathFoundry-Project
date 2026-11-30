@@ -156,6 +156,7 @@ function validDesign(design) {
     valid = validOperand(design.a) && validOperand(design.b) &&
       (design.operands == null || Object.values(design.operands).every(validOperand))
   } else if (Array.isArray(design.canvasItems) && validDimension(design.canvasWidth) &&
+      validDimension(design.canvasHeight) &&
       typeof design.expressionEdited === 'boolean' &&
       (design.nextOperandNumber == null ||
         (Number.isSafeInteger(design.nextOperandNumber) && design.nextOperandNumber >= 1))) {

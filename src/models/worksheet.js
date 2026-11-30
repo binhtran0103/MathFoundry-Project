@@ -68,8 +68,8 @@ function operandLabel(position) {
 export class ProblemTemplate {
   // Initializes a design and restores its canvas elements.
   constructor({ canvasItems, a, b, operands, ...design } = initialDesign) {
-    const { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber } = design
-    Object.assign(this, { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber })
+    const { name, operator, style, rule, grade, tags, operandFont, canvasWidth, canvasHeight, nextOperandNumber } = design
+    Object.assign(this, { name, operator, style, rule, grade, tags, operandFont, canvasWidth, canvasHeight, nextOperandNumber })
     this.canvasItems = (canvasItems || defaultElements(design.operator || '+'))
       .map(item => item instanceof Operand || item instanceof Operator || item instanceof StyleItem || item instanceof Fraction
         ? item
@@ -169,7 +169,7 @@ export class ProblemTemplate {
 
   // Returns the canvas items and dimensions used to display problems.
   layout(canvasWidth, canvasHeight) {
-    return { items: this.canvasItems, canvasWidth: canvasWidth || this.canvasWidth || 700, canvasHeight: canvasHeight || 420 }
+    return { items: this.canvasItems, canvasWidth: canvasWidth || this.canvasWidth || 700, canvasHeight: canvasHeight || this.canvasHeight || 250 }
   }
 
   // Validates the operands and generates the requested number of problems.
@@ -203,7 +203,13 @@ export class ProblemTemplate {
 
   // Restores a stored design or builds one from older item metadata.
   static fromItem(item) {
-    return item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+    const template = item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+    // Older records stored the canvas dimensions in the worksheet layout.
+    const layout = Array.isArray(item.layout) ? { canvasWidth: 700, canvasHeight: 420 } : item.layout
+    return template.with({
+      canvasWidth: layout?.canvasWidth || template.canvasWidth,
+      canvasHeight: layout?.canvasHeight || template.canvasHeight || 420,
+    })
   }
 
   // Creates a template with operand settings suited to the catalog item.
