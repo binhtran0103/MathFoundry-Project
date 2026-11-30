@@ -72,7 +72,9 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'
             ? <div key={item.id} className={'snapshot-token snapshot-answer-space' + (item.fractionPart ? ' snapshot-fraction-answer' : '')} style={position}>{answer}</div>
-            : <div key={item.id} className="snapshot-token snapshot-bar" style={position}/>
+            : <svg key={item.id} className="snapshot-token snapshot-bar" style={position} aria-hidden="true">
+              <rect width="100%" height="100%" rx="1" fill="currentColor"/>
+            </svg>
     })}</div></div>{showFallback && <div className="snapshot-answer">Answer {answer}</div>}</div>
   }
 
