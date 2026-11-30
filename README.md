@@ -42,4 +42,6 @@ The API creates `.mathfoundry/mathfoundry.sqlite` and initializes the schema on 
 
 Accounts use an email address and password. SQLite stores salted password hashes and hashed session tokens. If running behind HTTPS, set `MATHFOUNDRY_ORIGIN` to the external origin (for example, `https://mathfoundry.example`) so the API validates that origin and issues Secure session cookies.
 
+Each account can store up to 100 problem templates and 50 worksheets. Published items count toward these limits while their catalog listings are active.
+
 Work saved to an account is private by default. Publishing creates a snapshot in the shared catalog. Under **My catalog publications** in **My library**, owners can edit the listing, update the published work, or unpublish an item. Removing a published item from the library leaves its catalog listing available until the owner unpublishes it. Browser-only catalog submissions from earlier versions remain visible in their original browser, labeled as browser archives.

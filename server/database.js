@@ -50,7 +50,10 @@ function openDatabase(path) {
   }
 }
 
-const libraryLimit = 5
+const libraryLimits = {
+  'Problem design': 100,
+  Worksheet: 50,
+}
 
 // Opens the database and prepares operations for accounts, sessions, and saved work.
 export function openWorkspaceStore(path) {
@@ -200,7 +203,7 @@ export function openWorkspaceStore(path) {
             result = { idConflict: true }
           } else {
             const changed = Boolean((existing ? replaceItem.run(params)
-              : insertItem.run({ ...params, createdAt: now, kind: item.kind, limit: libraryLimit })).changes)
+              : insertItem.run({ ...params, createdAt: now, kind: item.kind, limit: libraryLimits[item.kind] })).changes)
             if (changed) for (const duplicate of matches.slice(1)) removeSaved(userId, duplicate.id)
             result = { changed }
           }

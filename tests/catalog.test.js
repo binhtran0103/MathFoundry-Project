@@ -129,6 +129,42 @@ test('saving a same-type library name requires confirmation and replaces the exi
   }
 })
 
+test('account storage allows 100 problem templates and 50 worksheets', async () => {
+  const api = createApi(':memory:')
+  try {
+    const account = await request(api, 'register', {
+      method: 'POST', body: { ...credentials, name: 'Ms. Silva', email: 'silva@example.test' },
+    })
+    assert.equal(account.status, 201)
+    const sheet = Worksheet.generate(new ProblemTemplate(), 1)
+    const save = (item, options) => request(api, 'library', {
+      method: 'POST', account, body: { item, ...options },
+    })
+
+    for (const [kind, limit, label] of [
+      ['Problem design', 100, 'problem templates'],
+      ['Worksheet', 50, 'worksheets'],
+    ]) {
+      const first = sheet.toItem({ kind, title: `${kind} 1` })
+      assert.equal((await save(first)).status, 200)
+      for (let index = 2; index <= limit; index++) {
+        const saved = await save(sheet.toItem({ kind, title: `${kind} ${index}` }))
+        assert.equal(saved.status, 200, `Saving ${kind} ${index}`)
+      }
+      const rejected = await save(sheet.toItem({ kind, title: `${kind} ${limit + 1}` }))
+      assert.equal(rejected.status, 409)
+      assert.ok(rejected.data.error.includes(`storage limit for ${label}`))
+
+      const replacement = sheet.toItem({ kind, title: first.title })
+      const updated = await save(replacement, { overwriteIds: [first.id] })
+      assert.equal(updated.status, 200)
+      assert.equal(updated.data.saved.filter(item => item.kind === kind).length, limit)
+    }
+  } finally {
+    api.close()
+  }
+})
+
 test('catalog snapshots persist, remain editable only by their owner, and support independent copies', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-catalog-'))
   const path = join(directory, 'catalog.sqlite')
