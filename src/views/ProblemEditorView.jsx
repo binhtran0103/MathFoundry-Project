@@ -2,11 +2,32 @@ import OperandIdForm from './components/OperandIdForm.jsx'
 import Icon from './components/Icon.jsx'
 import { symbols } from '../models/worksheet.js'
 
+function CanvasObjectContents({ item }) {
+  let contents
+  if (item.type === 'fraction') {
+    const { numerator, denominator, answerPart } = item
+    contents = <>
+      <span title={numerator.value}>{answerPart === 'numerator' ? '□' : numerator.value}</span>
+      <i aria-hidden="true"/>
+      <span title={denominator.value}>{answerPart === 'denominator' ? '□' : denominator.value}</span>
+    </>
+  } else if (item.type === 'operand') {
+    contents = <>
+      <span className="canvas-operand-id" title={item.value}>{item.value}</span>
+      <small>Operand</small>
+    </>
+  } else {
+    contents = item.type === 'bar' ? null : item.label
+  }
+  return contents
+}
+
 // Renders the problem canvas, palette, and selected object settings.
 export default function ProblemEditorView({ controller }) {
   const { design, designTitle, setDesignTitle, selectedObject, dragPreview, canvasRef, canvasGridSize, canvasLayout, canvasItems, setExpression,
     addOperand, addOperator, updateFractionSettings, selectCanvasItem, renameOperand, updateOperandSettings, beginCanvasDrag,
     beginPaletteDrag, updateSelectedObject, resizeAnswerObject, removeCanvasItem, error } = controller
+  const previewItem = dragPreview?.item
 
   // Renders the problem canvas and its object palette.
   function renderProblemEditor() {
@@ -32,10 +53,7 @@ export default function ProblemEditorView({ controller }) {
             onClick={event => { if (event.detail === 0) selectCanvasItem(item.id) }}
             onContextMenu={event => { event.preventDefault(); removeCanvasItem(item.id) }}
           >
-            {item.type === 'operand' ? <span className="canvas-operand-id" title={item.value}>{item.value}</span> : item.type === 'fraction' ?
-              <><span title={item.numerator.value}>{item.answerPart === 'numerator' ? '□' : item.numerator.value}</span><i aria-hidden="true"/><span title={item.denominator.value}>{item.answerPart === 'denominator' ? '□' : item.denominator.value}</span></>
-              : item.type === 'bar' ? null : item.label}
-            {item.type === 'operand' && <small>Operand</small>}
+            <CanvasObjectContents item={item}/>
           </button>)}
         </div>
       </div>
@@ -53,7 +71,13 @@ export default function ProblemEditorView({ controller }) {
         <button onPointerDown={event => beginPaletteDrag(event, 'bar:—')}>Horizontal bar<small>Divider</small></button>
         <button onPointerDown={event => beginPaletteDrag(event, 'bar:|')}>Vertical bar<small>Divider</small></button>
       </div>
-      {dragPreview && <div className="canvas-drag-ghost" style={{ left: dragPreview.x, top: dragPreview.y }}>{dragPreview.label}</div>}
+      {dragPreview && (['fraction', 'operand'].includes(previewItem?.type) ?
+        <div className={'canvas-object canvas-object-drag-preview ' + previewItem.type + '-object'} aria-hidden="true" style={{
+          left: dragPreview.x, top: dragPreview.y, width: previewItem.width, height: previewItem.height,
+        }}>
+          <CanvasObjectContents item={previewItem}/>
+        </div> :
+        <div className="canvas-drag-ghost" style={{ left: dragPreview.x, top: dragPreview.y }}>{dragPreview.label}</div>)}
     </div>
   }
 

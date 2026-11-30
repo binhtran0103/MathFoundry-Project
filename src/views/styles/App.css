@@ -66,6 +66,8 @@
   white-space: nowrap;
 }
 .canvas-object.fraction-object{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 4px 1fr;padding:0;gap:0}
+.canvas-object.operand-object{gap:9px}
+.canvas-object.canvas-object-drag-preview{position:fixed;z-index:1000;pointer-events:none;box-shadow:0 6px 18px #263d3533}
 .fraction-object>span{overflow:hidden;text-overflow:ellipsis;text-align:center}
 .fraction-object>i{align-self:stretch;background:#637e50;border-radius:2px}
 .snapshot-fraction-operand input{text-align:center}

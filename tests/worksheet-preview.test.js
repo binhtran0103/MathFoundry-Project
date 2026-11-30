@@ -163,6 +163,40 @@ test('the worksheet switch reveals the current answers in the printable preview'
   }
 })
 
+test('operand and fraction drag previews match their canvas contents and size', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: ProblemEditorView } = await server.ssrLoadModule('/src/views/ProblemEditorView.jsx')
+    const base = new ProblemTemplate().withElements([]).appendOperand(700, 'fraction')
+    const [fraction] = base.canvasItems
+    const [operand] = new ProblemTemplate().operandItems
+    const items = [operand.with({ value: 'LongOperandLabel', x: fraction.x, y: fraction.y }),
+      ...[null, 'numerator', 'denominator'].map(answerPart => fraction.with({ answerPart }))]
+    for (const element of items) {
+      const design = base.withElements([element])
+      const canvasLayout = design.layout()
+      const [item] = canvasLayout.items
+      const view = ProblemEditorView({ controller: {
+        design, canvasLayout, canvasItems: canvasLayout.items,
+        dragPreview: { item, label: item.label, x: 240, y: 180 },
+      } })
+      const placed = findElement(view, node => node.props['data-canvas-id'] === item.id)
+      const preview = findElement(view, node => node.props.className?.includes('canvas-object-drag-preview'))
+      assert.equal(preview.props['aria-hidden'], 'true')
+      assert.ok(preview.props.className.split(' ').includes(item.type + '-object'))
+      assert.equal(preview.props.style.width, placed.props.style.width)
+      assert.equal(preview.props.style.height, placed.props.style.height)
+      assert.equal(renderToStaticMarkup(preview.props.children), renderToStaticMarkup(placed.props.children))
+    }
+  } finally {
+    await server.close()
+  }
+})
+
 // Check the printable positions on a non-square canvas with unequal operand lengths.
 test('a fraction centers both worksheet values equally far above and below its bar', async () => {
   const server = await createServer({

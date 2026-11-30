@@ -534,7 +534,7 @@ export default function useWorksheetController() {
       if (drag.moved) {
         const item = drag.id && canvasItems.find(object => object.id === drag.id)
         const label = item?.label ?? (drag.payload === 'operator' ? 'Operator' : drag.payload.split(':')[1])
-        setDragPreview({ label, x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY })
+        setDragPreview({ item, label, x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY })
       }
     }
     // Finishes the drag and applies the drop when appropriate.
