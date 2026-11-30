@@ -612,10 +612,24 @@ export default function useWorksheetController() {
     setModal(profile ? 'publish' : 'profile')
   }
 
+  function publishFromLibrary(item) {
+    setPublication({ item, fromLibrary: true })
+    setError('')
+    setModal(profile ? 'publish' : 'profile')
+  }
+
   function submitPublication(form) {
     try {
       const details = catalogDetails(Object.fromEntries(new FormData(form)))
-      if (publication && !publication.replace) {
+      if (publication?.fromLibrary) {
+        const { item } = publication
+        return runStorageAction(async () => {
+          setWorkspace(await accountRequest(`library/${item.id}/publish`, { method: 'POST', body: details }))
+          setCatalogError('')
+          setModal(null)
+          toast(`${item.kind} published to the catalog.`)
+        })
+      } else if (publication && !publication.replace) {
         runStorageAction(async () => {
           const nextWorkspace = await writeAccountWork({ ...details, kind: publication.item.kind },
             `catalog/${publication.item.publicationId}`, 'PATCH', details)
@@ -751,7 +765,7 @@ export default function useWorksheetController() {
     worksheetTemplate: worksheet.template, setWorksheetPresentation, regenerateWorksheet,
     worksheetSources: worksheet.sources, sourceOptions, addWorksheetSource, removeWorksheetSource, changeProblemSource,
     category, setCategory, catalogError, catalogLoading: loading || catalogRefreshing, refreshCatalog, ownPublications,
-    catalogPreview, previewCatalogItem, openCatalogItem, publication, activePublication, openPublication, submitPublication, unpublish,
+    catalogPreview, previewCatalogItem, openCatalogItem, publication, activePublication, openPublication, publishFromLibrary, submitPublication, unpublish,
     answerKey: answers ? worksheet.answerKey : null, selectedObject, selectCanvasItem: setSelectedObject, dragPreview, canvasRef, canvasGridSize, canvasLayout, canvasItems, setExpression, addOperand, addOperator, updateFractionSettings, answers, setAnswers, saved, profile, modal, setModal, notice, search, setSearch, grade, setGrade, sort, setSort, tab, setTab, error, setError, help, setHelp, toast, navigate, renameOperand, updateOperandSettings, generateFromCanvas, changeOperand, beginCanvasDrag, beginPaletteDrag, updateSelectedObject, resizeAnswerObject, save, remove, catalog, authenticate, signOut, openAccount, importBrowserWork, importableCount: importable.length, busy: busy || loading, removeCanvasItem
   }
 }

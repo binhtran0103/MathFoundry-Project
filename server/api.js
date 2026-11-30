@@ -286,8 +286,10 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       const itemId = pathname.startsWith('/api/library/') ? pathname.slice('/api/library/'.length) : ''
       const publicationId = pathname.startsWith('/api/catalog/') ? pathname.slice('/api/catalog/'.length) : ''
       const managePublication = ['PATCH', 'DELETE'].includes(method) && itemIdPattern.test(publicationId)
+      const savedItemToPublish = method === 'POST' && itemId.endsWith('/publish') ? itemId.slice(0, -'/publish'.length) : ''
+      const publishSavedItem = itemIdPattern.test(savedItemToPublish)
       if (!(method === 'POST' && ['/api/logout', '/api/library'].includes(pathname)) &&
-          !(method === 'DELETE' && itemIdPattern.test(itemId)) && !managePublication) {
+          !(method === 'DELETE' && itemIdPattern.test(itemId)) && !managePublication && !publishSavedItem) {
         throw new RequestError(404, 'This endpoint does not exist.')
       }
       if (!user) throw new RequestError(401, 'Sign in to access your library.')
@@ -299,6 +301,13 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
         store.deleteSession(tokenHash)
         setSessionCookie(response, '', 0, secureCookies)
         responseUser = null
+      } else if (publishSavedItem) {
+        const body = await readJson(request)
+        const now = Date.now()
+        if (!store.getUser(tokenHash, now)) throw new RequestError(401, 'Sign in again to publish your work.')
+        const result = store.publishSavedItem(user.id, savedItemToPublish, item => publicationDetails(body, item.tags), now)
+        if (result === 'missing') throw new RequestError(404, 'This saved item could not be found in your library.')
+        if (result === 'published') throw new RequestError(409, 'This item is already published in the catalog.')
       } else if (managePublication) {
         let details
         let replacement

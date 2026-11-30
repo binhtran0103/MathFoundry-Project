@@ -11,11 +11,12 @@ const libraryFilters = [
 // Renders saved work and the browser import action.
 export default function UserLibraryView({ controller }) {
   const { profile, saved, navigate, importableCount, busy, importBrowserWork, openSavedWork, remove,
-    ownPublications, openPublication, openCatalogItem, unpublish } = controller
+    ownPublications, openPublication, openCatalogItem, publishFromLibrary, unpublish } = controller
   const [filter, setFilter] = useState(libraryFilters[0])
   const matchesFilter = item => !filter.kind || (item.kind ?? 'Worksheet') === filter.kind
   const visibleSaved = saved.filter(matchesFilter)
   const visiblePublications = ownPublications.filter(matchesFilter)
+  const publishedIds = new Set(ownPublications.map(item => item.publicationId))
 
   return <>
     <div className="page-heading"><div><div className="eyebrow">YOUR IDEAS, ALL TOGETHER</div><h1>A home for your good work<span>.</span></h1><p>Pick up where you left off. Or make something new.</p></div><button className="primary" onClick={() => navigate('Create worksheet')}><Icon name="plus" size={17}/>Create worksheet</button></div>
@@ -25,7 +26,8 @@ export default function UserLibraryView({ controller }) {
       {libraryFilters.map(option => <button key={option.kind} type="button" className={filter === option ? 'selected' : ''}
         aria-pressed={filter === option} onClick={() => setFilter(option)}>{option.label}</button>)}
     </div>
-    {visibleSaved.length > 0 && <Cards onOpen={openSavedWork} onRemove={remove} items={visibleSaved} library/>}
+    {visibleSaved.length > 0 && <Cards onOpen={openSavedWork} onRemove={remove} items={visibleSaved} library
+      onPublish={publishFromLibrary} publishedIds={publishedIds} publishDisabled={busy}/>}
     {saved.length > 0 && !visibleSaved.length && <div className="empty-state">
       <Icon name="folder" size={34}/><h2>No saved {filter.label.toLowerCase()}</h2>
     </div>}

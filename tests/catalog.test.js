@@ -55,6 +55,49 @@ test('catalog search combines keywords, category, grade, and content type', () =
   assert.deepEqual(filterCatalog(items, { ...filters, category: 'Addition' }), [])
 })
 
+test('publishing from the library preserves the private item and its saved content', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-library-publish-'))
+  const api = createApi(join(directory, 'catalog.sqlite'))
+  try {
+    const register = (name, email) => request(api, 'register', { method: 'POST', body: { ...credentials, name, email } })
+    const owner = await register('Ms. Silva', 'owner@example.test')
+    const viewer = await register('Mr. Lee', 'viewer@example.test')
+    const sheet = Worksheet.generate(new ProblemTemplate(), 2).changeOperand(0, 'A', 17)
+    for (const kind of ['Worksheet', 'Problem design']) {
+      const item = sheet.toItem({ title: 'Private practice', kind })
+      if (kind === 'Worksheet') item.showAnswers = true
+      const stored = await request(api, 'library', { method: 'POST', account: owner, body: { item } })
+      assert.equal(stored.status, 200)
+      const privateItem = stored.data.saved.find(entry => entry.id === item.id)
+      const path = `library/${item.id}/publish`
+      const publish = (account, body = details) => request(api, path, { method: 'POST', account, body })
+      assert.equal((await publish()).status, 401)
+      assert.equal((await publish(viewer)).status, 404)
+      assert.equal((await publish(owner, { ...details, description: '' })).status, 400)
+
+      const published = await publish(owner, { ...details, item: { ...item, problems: [] } })
+      assert.equal(published.status, 200)
+      assert.deepEqual(published.data.saved.find(entry => entry.id === item.id), privateItem)
+      const listing = published.data.published.find(entry => entry.publicationId === item.id)
+      assert.equal(listing.title, details.title)
+      assert.equal(listing.kind, kind)
+      assert.equal(listing.showAnswers, item.showAnswers)
+      assert.deepEqual(listing.problems, privateItem.problems)
+      const publicWorkspace = await request(api, 'workspace')
+      assert.ok(publicWorkspace.data.published.some(entry => entry.id === listing.id))
+      assert.equal((await publish(owner)).status, 409)
+
+      const unpublished = await request(api, `catalog/${item.id}`, { method: 'DELETE', account: owner })
+      assert.equal(unpublished.status, 200)
+      assert.deepEqual(unpublished.data.saved.find(entry => entry.id === item.id), privateItem)
+      assert.ok(!unpublished.data.published.some(entry => entry.id === listing.id))
+    }
+  } finally {
+    api.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('browser saves preserve the existing item when overwrite is cancelled', () => {
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const previous = { id: 'original', title: 'Practice', kind: 'Problem design', version: 1 }

@@ -95,6 +95,13 @@ export function openWorkspaceStore(path) {
   `)
   const removeItem = db.prepare('DELETE FROM library_items WHERE user_id = ? AND item_id = ? AND published = 0')
   const hideItem = db.prepare('UPDATE library_items SET in_library = 0 WHERE user_id = ? AND item_id = ? AND published = 1')
+  const getSavedItem = db.prepare(`
+    SELECT payload, published FROM library_items WHERE user_id = ? AND item_id = ? AND in_library = 1
+  `)
+  const publishItem = db.prepare(`
+    UPDATE library_items SET library_payload = payload, payload = ?, published = 1, created_at = ?
+    WHERE user_id = ? AND item_id = ?
+  `)
   const getPublication = db.prepare(`
     SELECT payload, library_payload, in_library FROM library_items
     WHERE user_id = ? AND item_id = ? AND published = 1
@@ -161,6 +168,22 @@ export function openWorkspaceStore(path) {
       publishedAt: new Date(row.created_at).toISOString(),
       publicationId: viewerId === row.user_id ? row.item_id : undefined,
     })),
+    publishSavedItem(userId, itemId, getDetails, now) {
+      return writeTransaction(() => {
+        const row = getSavedItem.get(userId, itemId)
+        let result = 'missing'
+        if (row?.published) {
+          result = 'published'
+        } else if (row) {
+          const item = JSON.parse(row.payload)
+          const details = getDetails(item)
+          const payload = { ...item, ...details, name: details.title }
+          publishItem.run(JSON.stringify(payload), now, userId, itemId)
+          result = 'created'
+        }
+        return result
+      })
+    },
     editPublication(userId, itemId, details, replacement, overwriteIds) {
       return writeTransaction(() => {
         const row = getPublication.get(userId, itemId)
