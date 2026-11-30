@@ -156,6 +156,7 @@ function validDesign(design) {
     valid = validOperand(design.a) && validOperand(design.b) &&
       (design.operands == null || Object.values(design.operands).every(validOperand))
   } else if (Array.isArray(design.canvasItems) && validDimension(design.canvasWidth) &&
+      validDimension(design.canvasHeight) &&
       typeof design.expressionEdited === 'boolean' &&
       (design.nextOperandNumber == null ||
         (Number.isSafeInteger(design.nextOperandNumber) && design.nextOperandNumber >= 1))) {
@@ -172,7 +173,9 @@ function validDesign(design) {
 
 // Checks the shape of an operand's generation settings.
 function validOperand(config) {
-  return ['random', 'fixed'].includes(config?.mode) &&
+  return ['random', 'fixed', 'formula'].includes(config?.mode) &&
+    (config.formula === undefined || typeof config.formula === 'string') &&
+    (config.mode !== 'formula' || Boolean(config.formula?.trim())) &&
     (config.multipleOf == null || typeof config.multipleOf === 'string') &&
     ['min', 'max', 'multiple', 'value'].every(key =>
       config[key] == null || typeof config[key] === 'string' || Number.isFinite(config[key]))
@@ -285,8 +288,10 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
       const itemId = pathname.startsWith('/api/library/') ? pathname.slice('/api/library/'.length) : ''
       const publicationId = pathname.startsWith('/api/catalog/') ? pathname.slice('/api/catalog/'.length) : ''
       const managePublication = ['PATCH', 'DELETE'].includes(method) && itemIdPattern.test(publicationId)
+      const savedItemToPublish = method === 'POST' && itemId.endsWith('/publish') ? itemId.slice(0, -'/publish'.length) : ''
+      const publishSavedItem = itemIdPattern.test(savedItemToPublish)
       if (!(method === 'POST' && ['/api/logout', '/api/library'].includes(pathname)) &&
-          !(method === 'DELETE' && itemIdPattern.test(itemId)) && !managePublication) {
+          !(method === 'DELETE' && itemIdPattern.test(itemId)) && !managePublication && !publishSavedItem) {
         throw new RequestError(404, 'This endpoint does not exist.')
       }
       if (!user) throw new RequestError(401, 'Sign in to access your library.')
@@ -298,6 +303,13 @@ export function createApi(path, { origin, secureCookies = false } = {}) {
         store.deleteSession(tokenHash)
         setSessionCookie(response, '', 0, secureCookies)
         responseUser = null
+      } else if (publishSavedItem) {
+        const body = await readJson(request)
+        const now = Date.now()
+        if (!store.getUser(tokenHash, now)) throw new RequestError(401, 'Sign in again to publish your work.')
+        const result = store.publishSavedItem(user.id, savedItemToPublish, item => publicationDetails(body, item.tags), now)
+        if (result === 'missing') throw new RequestError(404, 'This saved item could not be found in your library.')
+        if (result === 'published') throw new RequestError(409, 'This item is already published in the catalog.')
       } else if (managePublication) {
         let details
         let replacement

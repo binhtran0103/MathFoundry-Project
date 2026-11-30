@@ -38,7 +38,7 @@ export default function MathFoundryView({ controller }) {
           <button className="primary" disabled={busy} onClick={() => openPublication()}>{activePublication ? 'Update catalog publication' : 'Publish to Catalog'}</button>
         </div>
       </div>
-      {error && <div className="error" role="alert">{error}</div>}
+      {!isProblemEditor && error && <div className="error" role="alert">{error}</div>}
     </>}
     {isProblemEditor && <>
       <div className="builder-layout design-mode">

@@ -2,7 +2,8 @@ import { categories } from '../../models/catalog.js'
 
 export default function PublicationForm({ publication, title, error, busy, onSubmit }) {
   const item = publication?.item
-  const label = publication?.replace ? 'Update catalog publication' : item ? 'Edit catalog listing' : 'Publish to Catalog'
+  const editingListing = item && !publication.replace && !publication.fromLibrary
+  const label = publication?.replace ? 'Update catalog publication' : editingListing ? 'Edit catalog listing' : 'Publish to Catalog'
   return <>
     <h2 id="modal-title">{label}</h2>
     <form key={item?.id || 'new-publication'} onSubmit={event => { event.preventDefault(); onSubmit(event.currentTarget) }}>
@@ -13,7 +14,7 @@ export default function PublicationForm({ publication, title, error, busy, onSub
         {categories.map(category => <option key={category}>{category}</option>)}
       </select></label>
       {error && <div className="error" role="alert">{error}</div>}
-      <button className="primary full" disabled={busy}>{label === 'Edit catalog listing' ? 'Save listing' : label}</button>
+      <button className="primary full" disabled={busy}>{editingListing ? 'Save listing' : label}</button>
     </form>
   </>
 }

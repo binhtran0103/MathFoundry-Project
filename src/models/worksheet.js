@@ -68,8 +68,8 @@ function operandLabel(position) {
 export class ProblemTemplate {
   // Initializes a design and restores its canvas elements.
   constructor({ canvasItems, a, b, operands, ...design } = initialDesign) {
-    const { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber } = design
-    Object.assign(this, { name, operator, style, rule, grade, tags, operandFont, canvasWidth, nextOperandNumber })
+    const { name, operator, style, rule, grade, tags, operandFont, canvasWidth, canvasHeight, nextOperandNumber } = design
+    Object.assign(this, { name, operator, style, rule, grade, tags, operandFont, canvasWidth, canvasHeight, nextOperandNumber })
     this.canvasItems = (canvasItems || defaultElements(design.operator || '+'))
       .map(item => item instanceof Operand || item instanceof Operator || item instanceof StyleItem || item instanceof Fraction
         ? item
@@ -77,7 +77,7 @@ export class ProblemTemplate {
     this.expressionEdited = design.expressionEdited ?? (design.rule !== this.layoutExpression())
   }
 
-  // Includes both labels of a fraction in operand lookups and expression validation.
+  // Includes both labels of a fraction in operand lookups.
   get operandItems() {
     return this.canvasItems.flatMap(item => item instanceof Fraction ? [item.numerator, item.denominator] :
       item instanceof Operand ? [item] : [])
@@ -91,12 +91,19 @@ export class ProblemTemplate {
 
   // Updates an operand in place within its parent fraction or on the canvas.
   mapOperand(id, update) {
+    return this.mapOperands(operand => operand.id === id ? update(operand) : operand)
+  }
+
+  mapOperands(update) {
     return this.canvasItems.map(item => {
       let next = item
       if (item instanceof Fraction) {
-        const role = ['numerator', 'denominator'].find(key => item[key].id === id)
-        if (role) next = item.with({ [role]: update(item[role]) })
-      } else if (item instanceof Operand && item.id === id) {
+        const numerator = update(item.numerator)
+        const denominator = update(item.denominator)
+        if (numerator !== item.numerator || denominator !== item.denominator) {
+          next = item.with({ numerator, denominator })
+        }
+      } else if (item instanceof Operand) {
         next = update(item)
       }
       return next
@@ -133,7 +140,14 @@ export class ProblemTemplate {
         throw new Error('That operand ID is already in use.')
       }
       template = this.with({
-        canvasItems: this.mapOperand(id, item => item.with({ value: next })),
+        canvasItems: this.mapOperands(item => {
+          let updated = item.id === id ? item.with({ value: next }) : item
+          if (item.constraint.formula) {
+            const formula = SolutionSolver.renameOperand(item.constraint.formula, operand.value, next)
+            if (formula !== item.constraint.formula) updated = updated.withSettings({ formula })
+          }
+          return updated
+        }),
         rule: SolutionSolver.renameOperand(this.rule, operand.value, next),
       })
     }
@@ -169,16 +183,13 @@ export class ProblemTemplate {
 
   // Returns the canvas items and dimensions used to display problems.
   layout(canvasWidth, canvasHeight) {
-    return { items: this.canvasItems, canvasWidth: canvasWidth || this.canvasWidth || 700, canvasHeight: canvasHeight || 420 }
+    return { items: this.canvasItems, canvasWidth: canvasWidth || this.canvasWidth || 700, canvasHeight: canvasHeight || this.canvasHeight || 250 }
   }
 
   // Validates the operands and generates the requested number of problems.
   generateInstances(count, layout = this.layout()) {
     const operands = this.operandItems
     if (operands.length < 2) throw new Error('Add at least two operands to the problem canvas.')
-    const referenced = SolutionSolver.operandNames(this.rule)
-    const missing = this.visibleOperands.filter(item => !referenced.has(item.value)).map(item => item.value)
-    if (missing.length) throw new Error('Expression order is missing ' + missing.join(', ') + '.')
     const links = linkedOperands(this.canvasItems)
     return Array.from({ length: count }, () => this.generateInstance(this.canvasItems, layout, links))
   }
@@ -203,7 +214,13 @@ export class ProblemTemplate {
 
   // Restores a stored design or builds one from older item metadata.
   static fromItem(item) {
-    return item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+    const template = item.design ? new ProblemTemplate(item.design) : ProblemTemplate.fromCatalog(item)
+    // Older records stored the canvas dimensions in the worksheet layout.
+    const layout = Array.isArray(item.layout) ? { canvasWidth: 700, canvasHeight: 420 } : item.layout
+    return template.with({
+      canvasWidth: layout?.canvasWidth || template.canvasWidth,
+      canvasHeight: layout?.canvasHeight || template.canvasHeight || 420,
+    })
   }
 
   // Creates a template with operand settings suited to the catalog item.
@@ -353,6 +370,9 @@ export class Worksheet {
   changeOperand(index, name, value) {
     const problem = this.problems[index]
     const { template } = this.sources[problem.sourceIndex]
+    if (operandSettings(template, name)?.mode === 'formula') {
+      throw new Error(`Operand ${name} is calculated from its formula.`)
+    }
     const fraction = template.canvasItems.find(item => item instanceof Fraction &&
       (item.numerator.value === name || item.denominator.value === name))
     let changes

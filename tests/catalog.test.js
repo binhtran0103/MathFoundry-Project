@@ -55,6 +55,49 @@ test('catalog search combines keywords, category, grade, and content type', () =
   assert.deepEqual(filterCatalog(items, { ...filters, category: 'Addition' }), [])
 })
 
+test('publishing from the library preserves the private item and its saved content', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-library-publish-'))
+  const api = createApi(join(directory, 'catalog.sqlite'))
+  try {
+    const register = (name, email) => request(api, 'register', { method: 'POST', body: { ...credentials, name, email } })
+    const owner = await register('Ms. Silva', 'owner@example.test')
+    const viewer = await register('Mr. Lee', 'viewer@example.test')
+    const sheet = Worksheet.generate(new ProblemTemplate(), 2).changeOperand(0, 'A', 17)
+    for (const kind of ['Worksheet', 'Problem design']) {
+      const item = sheet.toItem({ title: 'Private practice', kind })
+      if (kind === 'Worksheet') item.showAnswers = true
+      const stored = await request(api, 'library', { method: 'POST', account: owner, body: { item } })
+      assert.equal(stored.status, 200)
+      const privateItem = stored.data.saved.find(entry => entry.id === item.id)
+      const path = `library/${item.id}/publish`
+      const publish = (account, body = details) => request(api, path, { method: 'POST', account, body })
+      assert.equal((await publish()).status, 401)
+      assert.equal((await publish(viewer)).status, 404)
+      assert.equal((await publish(owner, { ...details, description: '' })).status, 400)
+
+      const published = await publish(owner, { ...details, item: { ...item, problems: [] } })
+      assert.equal(published.status, 200)
+      assert.deepEqual(published.data.saved.find(entry => entry.id === item.id), privateItem)
+      const listing = published.data.published.find(entry => entry.publicationId === item.id)
+      assert.equal(listing.title, details.title)
+      assert.equal(listing.kind, kind)
+      assert.equal(listing.showAnswers, item.showAnswers)
+      assert.deepEqual(listing.problems, privateItem.problems)
+      const publicWorkspace = await request(api, 'workspace')
+      assert.ok(publicWorkspace.data.published.some(entry => entry.id === listing.id))
+      assert.equal((await publish(owner)).status, 409)
+
+      const unpublished = await request(api, `catalog/${item.id}`, { method: 'DELETE', account: owner })
+      assert.equal(unpublished.status, 200)
+      assert.deepEqual(unpublished.data.saved.find(entry => entry.id === item.id), privateItem)
+      assert.ok(!unpublished.data.published.some(entry => entry.id === listing.id))
+    }
+  } finally {
+    api.close()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('browser saves preserve the existing item when overwrite is cancelled', () => {
   const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const previous = { id: 'original', title: 'Practice', kind: 'Problem design', version: 1 }
@@ -126,6 +169,42 @@ test('saving a same-type library name requires confirmation and replaces the exi
   } finally {
     api.close()
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('account storage allows 100 problem templates and 50 worksheets', async () => {
+  const api = createApi(':memory:')
+  try {
+    const account = await request(api, 'register', {
+      method: 'POST', body: { ...credentials, name: 'Ms. Silva', email: 'silva@example.test' },
+    })
+    assert.equal(account.status, 201)
+    const sheet = Worksheet.generate(new ProblemTemplate(), 1)
+    const save = (item, options) => request(api, 'library', {
+      method: 'POST', account, body: { item, ...options },
+    })
+
+    for (const [kind, limit, label] of [
+      ['Problem design', 100, 'problem templates'],
+      ['Worksheet', 50, 'worksheets'],
+    ]) {
+      const first = sheet.toItem({ kind, title: `${kind} 1` })
+      assert.equal((await save(first)).status, 200)
+      for (let index = 2; index <= limit; index++) {
+        const saved = await save(sheet.toItem({ kind, title: `${kind} ${index}` }))
+        assert.equal(saved.status, 200, `Saving ${kind} ${index}`)
+      }
+      const rejected = await save(sheet.toItem({ kind, title: `${kind} ${limit + 1}` }))
+      assert.equal(rejected.status, 409)
+      assert.ok(rejected.data.error.includes(`storage limit for ${label}`))
+
+      const replacement = sheet.toItem({ kind, title: first.title })
+      const updated = await save(replacement, { overwriteIds: [first.id] })
+      assert.equal(updated.status, 200)
+      assert.equal(updated.data.saved.filter(item => item.kind === kind).length, limit)
+    }
+  } finally {
+    api.close()
   }
 })
 
@@ -245,6 +324,18 @@ test('catalog snapshots persist, remain editable only by their owner, and suppor
     const mixedCopy = Worksheet.fromItem(copyCatalogItem(mixedListing))
     assert.deepEqual(mixedCopy.answerKey.solutions, [16, true])
     assert.deepEqual(mixedCopy.problems.map(problem => problem.sourceIndex), [0, 1])
+
+    const [numerator] = fractionDesign.operandItems
+    const formulaDesign = fractionDesign.with({
+      rule: 'A / B',
+      canvasItems: fractionDesign.mapOperand(numerator.id, item => item.withSettings({ mode: 'formula', formula: '2*B' })),
+    })
+    const formulaItem = Worksheet.generate(formulaDesign, 1).toItem({ title: 'Formula fraction', kind: 'Problem design' })
+    const formulaSave = await request(api, 'library', { method: 'POST', account: owner, body: { item: formulaItem } })
+    assert.equal(formulaSave.status, 200)
+    const formulaRecord = formulaSave.data.saved.find(item => item.id === formulaItem.id)
+    const formulaCopy = Worksheet.fromItem(formulaRecord).changeOperand(0, 'B', 4)
+    assert.deepEqual(formulaCopy.problems[0].values, { A: 8, B: 4 })
   } finally {
     api.close()
     await rm(directory, { recursive: true, force: true })

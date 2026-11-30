@@ -35,7 +35,7 @@ function MiniSheet({ item }) {
   </div>
 }
 
-export default function Cards({ items, library = false, onOpen, onRemove, onCatalogAction }) {
+export default function Cards({ items, library = false, onOpen, onRemove, onCatalogAction, onPublish, publishedIds, publishDisabled }) {
   return <div className="card-grid">{items.map(item => <article className="template-card" key={item.id}>
     <button className="card-preview" onClick={() => onOpen(item)} aria-label={`${onCatalogAction ? 'Preview' : 'Open'} ${item.name}`}><MiniSheet item={item}/></button>
     <div className="card-body">
@@ -52,6 +52,8 @@ export default function Cards({ items, library = false, onOpen, onRemove, onCata
           {item.kind !== 'Problem design' && <button className="text-button" onClick={() => onCatalogAction(item, 'print')}>Print</button>}
         </div>
       </> : <div className="card-footer"><span>{item.tags.split(',')[0]}</span><button className="text-button" onClick={() => onOpen(item)}>{library && item.kind === 'Problem design' ? 'Edit' : 'Use template'} <Icon name="arrow" size={16}/></button>
+        {onPublish && (publishedIds.has(item.id) ? <span>Published</span> :
+          <button className="text-button" disabled={publishDisabled} onClick={() => onPublish(item)} aria-label={`Publish ${item.name} to catalog`}>Publish</button>)}
         {library && <button className="delete" onClick={() => onRemove(item.id)} aria-label={`Delete ${item.name}`}>×</button>}
       </div>}
     </div>

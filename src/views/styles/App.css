@@ -25,6 +25,14 @@
   overscroll-behavior-x: contain;
 }
 .canvas-scroll .freeform-canvas {
+  box-sizing: content-box;
+  min-height: 0;
+  --canvas-grid-line: #eef2ea;
+  background-image:
+    linear-gradient(to right, transparent calc(50% - .5px), var(--canvas-grid-line) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),
+    linear-gradient(to bottom, transparent calc(50% - .5px), var(--canvas-grid-line) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px));
+  background-position: center;
+  background-size: var(--canvas-grid-size) var(--canvas-grid-size);
   touch-action: pan-x pan-y;
 }
 .builder-palette .add-operand {
@@ -58,6 +66,8 @@
   white-space: nowrap;
 }
 .canvas-object.fraction-object{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 4px 1fr;padding:0;gap:0}
+.canvas-object.operand-object{gap:9px}
+.canvas-object.canvas-object-drag-preview{position:fixed;z-index:1000;pointer-events:none;box-shadow:0 6px 18px #263d3533}
 .fraction-object>span{overflow:hidden;text-overflow:ellipsis;text-align:center}
 .fraction-object>i{align-self:stretch;background:#637e50;border-radius:2px}
 .snapshot-fraction-operand input{text-align:center}

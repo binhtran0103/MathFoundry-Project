@@ -66,8 +66,14 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
       </select>}
       <div className="snapshot-viewport"><div className="problem-layout-snapshot" style={{ '--scene-ratio': `${sceneWidth} / ${sceneHeight}`, fontSize: operandFontSize }}>{objects.map(item => {
       const position = { left: `${(item.centerX - minX) / sceneWidth * 100}%`, top: `${(item.centerY - minY) / sceneHeight * 100}%`, width: `${item.sourceWidth / sceneWidth * 100}%`, height: `${item.sourceHeight / sceneHeight * 100}%`, '--token-font-size': `${18 / sceneWidth * 100}cqw` }
+      const mode = item.type === 'operand' ? operandSettings(template, item.value)?.mode : undefined
       return item.type === 'operand'
-        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}><input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" readOnly={previewOnly} value={values[item.value] ?? ''} onChange={e => changeOperand(index,item.value,e.target.value)}/>{!previewOnly && operandSettings(template,item.value)?.mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index,item.value)}><Icon name="refresh" size={11}/></button>}</div>
+        ? <div key={item.id} className={'snapshot-token snapshot-operand' + (item.fractionPart ? ' snapshot-fraction-operand' : '')} style={position}>
+          <input aria-label={`Problem ${index+1} operand ${item.value}`} type="number" readOnly={previewOnly || mode === 'formula'}
+            title={mode === 'formula' ? 'Calculated from a formula' : undefined}
+            value={values[item.value] ?? ''} onChange={event => changeOperand(index, item.value, event.target.value)}/>
+          {!previewOnly && mode === 'random' && <button title={`Reroll operand ${item.value}`} onClick={() => changeOperand(index, item.value)}><Icon name="refresh" size={11}/></button>}
+        </div>
         : item.type === 'operator'
           ? <span key={item.id} className="snapshot-token snapshot-operator" style={position}><span className="snapshot-operator-glyph">{symbols[item.value] || item.value}</span></span>
           : item.type === 'answer'
@@ -143,7 +149,7 @@ export default function WorksheetGeneratorView({ controller, previewOnly = false
         <div><strong>Answer key</strong><small>Include solutions on the sheet</small></div>
         <button role="switch" aria-checked={answers} aria-label="Show answer key" className={`toggle ${answers ? 'on' : ''}`} onClick={() => setAnswers(!answers)}><span/></button>
       </div>
-      <div className="instruction"><span>✦</span><p>Click a number to edit it. Use its refresh arrow to reroll just that operand.</p></div>
+      <div className="instruction"><span>✦</span><p>Click an editable number to change it. Use its refresh arrow to reroll it.</p></div>
       <button className="primary full" onClick={() => window.print()}><Icon name="print" size={17}/>Print / Save as PDF</button>
       <button className="text-button full" onClick={() => navigate('Design a Problem')}>Open problem editor <Icon name="arrow" size={16}/></button>
     </section>}

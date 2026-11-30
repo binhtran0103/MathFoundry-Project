@@ -2,23 +2,46 @@ import OperandIdForm from './components/OperandIdForm.jsx'
 import Icon from './components/Icon.jsx'
 import { symbols } from '../models/worksheet.js'
 
+function CanvasObjectContents({ item }) {
+  let contents
+  if (item.type === 'fraction') {
+    const { numerator, denominator, answerPart } = item
+    contents = <>
+      <span title={numerator.value}>{answerPart === 'numerator' ? '□' : numerator.value}</span>
+      <i aria-hidden="true"/>
+      <span title={denominator.value}>{answerPart === 'denominator' ? '□' : denominator.value}</span>
+    </>
+  } else if (item.type === 'operand') {
+    contents = <>
+      <span className="canvas-operand-id" title={item.value}>{item.value}</span>
+      <small>Operand</small>
+    </>
+  } else {
+    contents = item.type === 'bar' ? null : item.label
+  }
+  return contents
+}
+
 // Renders the problem canvas, palette, and selected object settings.
 export default function ProblemEditorView({ controller }) {
-  const { design, designTitle, setDesignTitle, selectedObject, dragPreview, canvasRef, canvasItems, setExpression,
+  const { design, designTitle, setDesignTitle, selectedObject, dragPreview, canvasRef, canvasGridSize, canvasLayout, canvasItems, setExpression,
     addOperand, addOperator, updateFractionSettings, selectCanvasItem, renameOperand, updateOperandSettings, beginCanvasDrag,
-    beginPaletteDrag, updateSelectedObject, resizeAnswerObject, removeCanvasItem } = controller
+    beginPaletteDrag, updateSelectedObject, resizeAnswerObject, removeCanvasItem, error } = controller
+  const previewItem = dragPreview?.item
 
   // Renders the problem canvas and its object palette.
   function renderProblemEditor() {
     return <div className="problem-builder">
       <div className="expression-card">
-        <div><strong>Expression Order</strong><small>Use each visible operand label in the solution expression.</small></div>
+        <div><strong>Expression Order</strong><small>Include the operand labels needed to calculate the answer.</small></div>
         <input aria-label="Expression Order" value={design.rule} onChange={event => setExpression(event.target.value)} placeholder="A + B + C"/>
       </div>
       <div className="builder-section-label">PROBLEM CANVAS</div>
       <p className="canvas-help">Drag an Operator onto the canvas or click it to fill the next gap. Then choose the operation under Selected Object.</p>
       <div className="canvas-scroll" role="region" aria-label="Problem canvas" tabIndex={0}>
-        <div ref={canvasRef} className="problem-canvas freeform-canvas" style={{ width: design.canvasWidth }}>
+        <div ref={canvasRef} className="problem-canvas freeform-canvas" style={{
+          width: canvasLayout.canvasWidth, height: canvasLayout.canvasHeight, '--canvas-grid-size': canvasGridSize + 'px',
+        }}>
           {canvasItems.map(item => <button
             key={item.id}
             className={'canvas-object ' + item.type + '-object' + (selectedObject === item.id ? ' selected' : '')}
@@ -30,10 +53,7 @@ export default function ProblemEditorView({ controller }) {
             onClick={event => { if (event.detail === 0) selectCanvasItem(item.id) }}
             onContextMenu={event => { event.preventDefault(); removeCanvasItem(item.id) }}
           >
-            {item.type === 'operand' ? <span className="canvas-operand-id" title={item.value}>{item.value}</span> : item.type === 'fraction' ?
-              <><span title={item.numerator.value}>{item.answerPart === 'numerator' ? '□' : item.numerator.value}</span><i aria-hidden="true"/><span title={item.denominator.value}>{item.answerPart === 'denominator' ? '□' : item.denominator.value}</span></>
-              : item.type === 'bar' ? null : item.label}
-            {item.type === 'operand' && <small>Operand</small>}
+            <CanvasObjectContents item={item}/>
           </button>)}
         </div>
       </div>
@@ -51,7 +71,13 @@ export default function ProblemEditorView({ controller }) {
         <button onPointerDown={event => beginPaletteDrag(event, 'bar:—')}>Horizontal bar<small>Divider</small></button>
         <button onPointerDown={event => beginPaletteDrag(event, 'bar:|')}>Vertical bar<small>Divider</small></button>
       </div>
-      {dragPreview && <div className="canvas-drag-ghost" style={{ left: dragPreview.x, top: dragPreview.y }}>{dragPreview.label}</div>}
+      {dragPreview && (['fraction', 'operand'].includes(previewItem?.type) ?
+        <div className={'canvas-object canvas-object-drag-preview ' + previewItem.type + '-object'} aria-hidden="true" style={{
+          left: dragPreview.x, top: dragPreview.y, width: previewItem.width, height: previewItem.height,
+        }}>
+          <CanvasObjectContents item={previewItem}/>
+        </div> :
+        <div className="canvas-drag-ghost" style={{ left: dragPreview.x, top: dragPreview.y }}>{dragPreview.label}</div>)}
     </div>
   }
 
@@ -66,12 +92,46 @@ export default function ProblemEditorView({ controller }) {
         : { multipleOf: null, multiple: Number(option) }
       updateOperandSettings(id, patch)
     }
-    return <div className="operand-settings active-operand"><OperandIdForm key={id + ':' + name} operand={operand} renameOperand={renameOperand}/><div className="operand-header"><strong><span>{name}</span> Operand {name}</strong><select aria-label={`Operand ${name} generation mode`} value={config.mode} onChange={e => updateOperandSettings(id,{ mode:e.target.value })}><option value="random">Random</option><option value="fixed">Manual</option></select></div>{config.mode === 'fixed' ? <label>Value<input type="number" value={config.value} onChange={e => updateOperandSettings(id,{ value:e.target.value })}/></label> : <><div className="input-row"><label>Minimum<input type="number" value={config.min} onChange={e => updateOperandSettings(id,{ min:e.target.value })}/></label><label>Maximum<input type="number" value={config.max} onChange={e => updateOperandSettings(id,{ max:e.target.value })}/></label></div><label>Number constraint<select value={config.multipleOf ? 'operand:' + config.multipleOf : config.multiple} onChange={changeMultiple}><option value={1}>Any integer</option><option value={10}>Multiples of 10</option><option value={100}>Multiples of 100</option><option value={5}>Multiples of 5</option><option value={12}>Multiples of 12</option>
-      {config.multipleOf && !sources.some(item => item.id === config.multipleOf) &&
-        <option disabled value={'operand:' + config.multipleOf}>Referenced operand unavailable</option>}
-      <optgroup label="Multiple of another operand">{sources.map(item =>
-        <option key={item.id} value={'operand:' + item.id}>Multiple of {item.value}</option>)}</optgroup>
-    </select></label></>}</div>
+    return <div className="operand-settings active-operand">
+      <OperandIdForm key={id + ':' + name} operand={operand} renameOperand={renameOperand}/>
+      <div className="operand-header">
+        <strong><span>{name}</span> Operand {name}</strong>
+        <select aria-label={`Operand ${name} generation mode`} value={config.mode}
+          onChange={event => updateOperandSettings(id, { mode: event.target.value })}>
+          <option value="random">Random</option>
+          <option value="fixed">Manual</option>
+          <option value="formula">Formula</option>
+        </select>
+      </div>
+      {config.mode === 'fixed' && <label>Value
+        <input type="number" value={config.value} onChange={event => updateOperandSettings(id, { value: event.target.value })}/>
+      </label>}
+      {config.mode === 'formula' && <label>Value formula
+        <input aria-label={`Operand ${name} value formula`} value={config.formula} spellCheck={false}
+          placeholder={sources.length ? `2 * ${sources[0].value}` : '2 * 3'}
+          onChange={event => updateOperandSettings(id, { formula: event.target.value })}/>
+        <small>Use operand labels and the same operators as Expression Order.</small>
+      </label>}
+      {config.mode === 'random' && <>
+        <div className="input-row">
+          <label>Minimum<input type="number" value={config.min} onChange={event => updateOperandSettings(id, { min: event.target.value })}/></label>
+          <label>Maximum<input type="number" value={config.max} onChange={event => updateOperandSettings(id, { max: event.target.value })}/></label>
+        </div>
+        <label>Number constraint
+          <select value={config.multipleOf ? 'operand:' + config.multipleOf : config.multiple} onChange={changeMultiple}>
+            <option value={1}>Any integer</option>
+            <option value={10}>Multiples of 10</option>
+            <option value={100}>Multiples of 100</option>
+            <option value={5}>Multiples of 5</option>
+            <option value={12}>Multiples of 12</option>
+            {config.multipleOf && !sources.some(item => item.id === config.multipleOf) &&
+              <option disabled value={'operand:' + config.multipleOf}>Referenced operand unavailable</option>}
+            <optgroup label="Multiple of another operand">{sources.map(item =>
+              <option key={item.id} value={'operand:' + item.id}>Multiple of {item.value}</option>)}</optgroup>
+          </select>
+        </label>
+      </>}
+    </div>
   }
   // Shows the settings for the selected canvas object.
   function renderSelectedObjectSettings() {
@@ -142,8 +202,9 @@ export default function ProblemEditorView({ controller }) {
       <div className="selected-object-card"><div className="builder-section-label">SELECTED OBJECT</div>{renderSelectedObjectSettings()}{selectedObject && <button className="text-button" onClick={() => removeCanvasItem(selectedObject)}>Remove selected object</button>}</div>
     </section>
     <section className="preview-panel editor-stage">
-      <div className="preview-toolbar"><span><i/>PROBLEM EDITOR</span><span>Drag to arrange · overlaps are blocked</span></div>
+      <div className="preview-toolbar"><span><i/>PROBLEM EDITOR</span><span>Drag to snap · Hold Shift for free placement</span></div>
       {renderProblemEditor()}
+      {error && <div className="error" role="alert">{error}</div>}
     </section>
   </>
 }

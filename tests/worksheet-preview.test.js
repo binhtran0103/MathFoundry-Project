@@ -18,6 +18,42 @@ function findElement(node, predicate) {
   return result
 }
 
+test('the problem editor accepts a formula and the worksheet recalculates its read-only value', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: ProblemEditorView } = await server.ssrLoadModule('/src/views/ProblemEditorView.jsx')
+    const { default: WorksheetGeneratorView } = await server.ssrLoadModule('/src/views/WorksheetGeneratorView.jsx')
+    let design = new ProblemTemplate()
+    const [a] = design.operandItems
+    const editor = () => ProblemEditorView({ controller: {
+      design, designTitle: design.name, selectedObject: a.id,
+      canvasLayout: design.layout(), canvasItems: design.canvasItems,
+      updateOperandSettings: (id, patch) => {
+        design = design.with({ canvasItems: design.mapOperand(id, item => item.withSettings(patch)) })
+      },
+    } })
+    const field = (view, label) => findElement(view, node => node.props['aria-label'] === label)
+    field(editor(), 'Operand A generation mode').props.onChange({ target: { value: 'formula' } })
+    field(editor(), 'Operand A value formula').props.onChange({ target: { value: '2*B' } })
+    let sheet = Worksheet.generate(design, 1)
+    const preview = () => WorksheetGeneratorView({ controller: {
+      worksheetTemplate: sheet.template, problems: sheet.problems,
+      changeOperand: (...args) => { sheet = sheet.changeOperand(...args) },
+    } })
+    field(preview(), 'Problem 1 operand B').props.onChange({ target: { value: '12' } })
+    const calculated = field(preview(), 'Problem 1 operand A')
+    assert.equal(calculated.props.readOnly, true)
+    assert.equal(calculated.props.value, 24)
+    assert.equal(sheet.answerKey.answerAt(0), 36)
+  } finally {
+    await server.close()
+  }
+})
+
 test('the add-design picker offers only problem designs saved to the current library', async () => {
   const server = await createServer({
     configFile: false,
@@ -121,6 +157,40 @@ test('the worksheet switch reveals the current answers in the printable preview'
         .map(match => Number(match[1]))
       assert.equal(displayed.length, count)
       assert.deepEqual(displayed, sheet.problems.map(problem => problem.values.A + problem.values.B))
+    }
+  } finally {
+    await server.close()
+  }
+})
+
+test('operand and fraction drag previews match their canvas contents and size', async () => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: 'node_modules/.vite-preview-test',
+    server: { middlewareMode: true, ws: false },
+  })
+  try {
+    const { default: ProblemEditorView } = await server.ssrLoadModule('/src/views/ProblemEditorView.jsx')
+    const base = new ProblemTemplate().withElements([]).appendOperand(700, 'fraction')
+    const [fraction] = base.canvasItems
+    const [operand] = new ProblemTemplate().operandItems
+    const items = [operand.with({ value: 'LongOperandLabel', x: fraction.x, y: fraction.y }),
+      ...[null, 'numerator', 'denominator'].map(answerPart => fraction.with({ answerPart }))]
+    for (const element of items) {
+      const design = base.withElements([element])
+      const canvasLayout = design.layout()
+      const [item] = canvasLayout.items
+      const view = ProblemEditorView({ controller: {
+        design, canvasLayout, canvasItems: canvasLayout.items,
+        dragPreview: { item, label: item.label, x: 240, y: 180 },
+      } })
+      const placed = findElement(view, node => node.props['data-canvas-id'] === item.id)
+      const preview = findElement(view, node => node.props.className?.includes('canvas-object-drag-preview'))
+      assert.equal(preview.props['aria-hidden'], 'true')
+      assert.ok(preview.props.className.split(' ').includes(item.type + '-object'))
+      assert.equal(preview.props.style.width, placed.props.style.width)
+      assert.equal(preview.props.style.height, placed.props.style.height)
+      assert.equal(renderToStaticMarkup(preview.props.children), renderToStaticMarkup(placed.props.children))
     }
   } finally {
     await server.close()
