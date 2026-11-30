@@ -26,6 +26,7 @@
 }
 .canvas-scroll .freeform-canvas {
   box-sizing: content-box;
+  min-height: 0;
   --canvas-grid-line: #eef2ea;
   background-image:
     linear-gradient(to right, transparent calc(50% - .5px), var(--canvas-grid-line) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),

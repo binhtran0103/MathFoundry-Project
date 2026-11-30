@@ -47,7 +47,7 @@ export default function useWorksheetController() {
   const dragRef = useRef(null)
   const canvasRef = useRef(null)
   const revealElement = useRef(null)
-  const canvasLayout = design.layout()
+  const canvasLayout = design.layout(undefined, design.canvasHeight ?? 400)
   const { items: canvasItems, canvasWidth, canvasHeight } = canvasLayout
   const problems = worksheet.problems
   const [answers, setShowAnswers] = useState(false)
@@ -262,6 +262,7 @@ export default function useWorksheetController() {
     setTemplate(current => current.with({
       canvasItems: current.mapOperand(id, operand => operand.withSettings(patch)),
     }))
+    setError('')
   }
 
   // Generates problems with the current design and canvas dimensions.
@@ -470,15 +471,25 @@ export default function useWorksheetController() {
   }
   // Starts dragging an existing canvas object.
   function beginCanvasDrag(event, item) {
+    if (event.button !== 0 || dragRef.current) return
     event.preventDefault()
     const rect = event.currentTarget.getBoundingClientRect()
-    dragRef.current = { payload: `move:${item.id}`, id: item.id, startX: event.clientX, startY: event.clientY, offsetX: event.clientX - (rect.left + rect.width / 2), offsetY: event.clientY - (rect.top + rect.height / 2), source: 'canvas', moved: false }
+    dragRef.current = {
+      pointerId: event.pointerId, payload: `move:${item.id}`, id: item.id,
+      startX: event.clientX, startY: event.clientY,
+      offsetX: event.clientX - (rect.left + rect.width / 2),
+      offsetY: event.clientY - (rect.top + rect.height / 2), moved: false,
+    }
     setDragPreview(null)
   }
   // Starts dragging a new object from the palette.
   function beginPaletteDrag(event, payload) {
+    if (event.button !== 0 || dragRef.current) return
     event.preventDefault()
-    dragRef.current = { payload, startX: event.clientX, startY: event.clientY, offsetX: 0, offsetY: 0, source: 'palette', moved: false }
+    dragRef.current = {
+      pointerId: event.pointerId, payload, startX: event.clientX, startY: event.clientY,
+      offsetX: 0, offsetY: 0, moved: false,
+    }
     setDragPreview(null)
   }
   // Changes the value of the selected canvas object.
@@ -518,42 +529,47 @@ export default function useWorksheetController() {
     // Tracks pointer movement and updates the drag preview.
     const onMove = event => {
       const drag = dragRef.current
-      if (!drag) return
+      if (!drag || event.pointerId !== drag.pointerId) return
       if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 3) drag.moved = true
       if (drag.moved) {
         const item = drag.id && canvasItems.find(object => object.id === drag.id)
         const label = item?.label ?? (drag.payload === 'operator' ? 'Operator' : drag.payload.split(':')[1])
-        setDragPreview({ label, x: event.clientX, y: event.clientY })
+        setDragPreview({ label, x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY })
       }
     }
     // Finishes the drag and applies the drop when appropriate.
-    const onUp = event => {
+    const finishDrag = (event, cancelled = false) => {
       const drag = dragRef.current
-      if (!drag) return
+      if (!drag || event.pointerId !== drag.pointerId) return
       dragRef.current = null
-      if (!drag.moved) {
-        if (drag.source === 'canvas') setSelectedObject(drag.id)
-      } else {
-        const canvas = canvasRef.current
-        const bounds = canvas?.parentElement.getBoundingClientRect()
-        if (bounds && event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom) {
-          const rect = canvas.getBoundingClientRect()
-          const style = getComputedStyle(canvas)
-          commitCanvasDrop(drag.payload,
-            event.clientX - drag.offsetX - rect.left - parseFloat(style.borderLeftWidth),
-            event.clientY - drag.offsetY - rect.top - parseFloat(style.borderTopWidth),
-            !event.shiftKey)
+      if (!cancelled) {
+        if (!drag.moved) {
+          if (drag.id) setSelectedObject(drag.id)
+        } else {
+          const canvas = canvasRef.current
+          const target = canvas?.ownerDocument.elementFromPoint(event.clientX, event.clientY)
+          if (canvas?.contains(target)) {
+            const rect = canvas.getBoundingClientRect()
+            // Convert the dragged center from viewport coordinates to canvas layout pixels.
+            const scaleX = rect.width / canvas.offsetWidth
+            const scaleY = rect.height / canvas.offsetHeight
+            const x = (event.clientX - drag.offsetX - rect.left) / scaleX - canvas.clientLeft
+            const y = (event.clientY - drag.offsetY - rect.top) / scaleY - canvas.clientTop
+            commitCanvasDrop(drag.payload, x, y, !event.shiftKey)
+          }
         }
       }
       setDragPreview(null)
     }
+    const onUp = event => finishDrag(event)
+    const onCancel = event => finishDrag(event, true)
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
+    window.addEventListener('pointercancel', onCancel)
     return () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
+      window.removeEventListener('pointercancel', onCancel)
     }
   })
   // Opens a read-only preview from the saved catalog snapshot.

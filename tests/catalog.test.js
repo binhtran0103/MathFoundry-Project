@@ -324,6 +324,18 @@ test('catalog snapshots persist, remain editable only by their owner, and suppor
     const mixedCopy = Worksheet.fromItem(copyCatalogItem(mixedListing))
     assert.deepEqual(mixedCopy.answerKey.solutions, [16, true])
     assert.deepEqual(mixedCopy.problems.map(problem => problem.sourceIndex), [0, 1])
+
+    const [numerator] = fractionDesign.operandItems
+    const formulaDesign = fractionDesign.with({
+      rule: 'A / B',
+      canvasItems: fractionDesign.mapOperand(numerator.id, item => item.withSettings({ mode: 'formula', formula: '2*B' })),
+    })
+    const formulaItem = Worksheet.generate(formulaDesign, 1).toItem({ title: 'Formula fraction', kind: 'Problem design' })
+    const formulaSave = await request(api, 'library', { method: 'POST', account: owner, body: { item: formulaItem } })
+    assert.equal(formulaSave.status, 200)
+    const formulaRecord = formulaSave.data.saved.find(item => item.id === formulaItem.id)
+    const formulaCopy = Worksheet.fromItem(formulaRecord).changeOperand(0, 'B', 4)
+    assert.deepEqual(formulaCopy.problems[0].values, { A: 8, B: 4 })
   } finally {
     api.close()
     await rm(directory, { recursive: true, force: true })

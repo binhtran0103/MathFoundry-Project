@@ -91,12 +91,19 @@ export class ProblemTemplate {
 
   // Updates an operand in place within its parent fraction or on the canvas.
   mapOperand(id, update) {
+    return this.mapOperands(operand => operand.id === id ? update(operand) : operand)
+  }
+
+  mapOperands(update) {
     return this.canvasItems.map(item => {
       let next = item
       if (item instanceof Fraction) {
-        const role = ['numerator', 'denominator'].find(key => item[key].id === id)
-        if (role) next = item.with({ [role]: update(item[role]) })
-      } else if (item instanceof Operand && item.id === id) {
+        const numerator = update(item.numerator)
+        const denominator = update(item.denominator)
+        if (numerator !== item.numerator || denominator !== item.denominator) {
+          next = item.with({ numerator, denominator })
+        }
+      } else if (item instanceof Operand) {
         next = update(item)
       }
       return next
@@ -133,7 +140,14 @@ export class ProblemTemplate {
         throw new Error('That operand ID is already in use.')
       }
       template = this.with({
-        canvasItems: this.mapOperand(id, item => item.with({ value: next })),
+        canvasItems: this.mapOperands(item => {
+          let updated = item.id === id ? item.with({ value: next }) : item
+          if (item.constraint.formula) {
+            const formula = SolutionSolver.renameOperand(item.constraint.formula, operand.value, next)
+            if (formula !== item.constraint.formula) updated = updated.withSettings({ formula })
+          }
+          return updated
+        }),
         rule: SolutionSolver.renameOperand(this.rule, operand.value, next),
       })
     }
@@ -359,6 +373,9 @@ export class Worksheet {
   changeOperand(index, name, value) {
     const problem = this.problems[index]
     const { template } = this.sources[problem.sourceIndex]
+    if (operandSettings(template, name)?.mode === 'formula') {
+      throw new Error(`Operand ${name} is calculated from its formula.`)
+    }
     const fraction = template.canvasItems.find(item => item instanceof Fraction &&
       (item.numerator.value === name || item.denominator.value === name))
     let changes
