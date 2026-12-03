@@ -17,7 +17,7 @@
 .snapshot-operand input{font-size:inherit!important;line-height:1!important;text-align:right}
 .canvas-object.answer-object{min-width:0;padding:4px;border:1px dashed #91a77d;border-radius:4px;background:#f7f9f2;color:#879573;font:10px 'DM Sans',sans-serif}.snapshot-answer-space{border:0!important;background:transparent!important;box-shadow:none!important;color:#405b38;text-align:center;overflow:hidden}.snapshot-answer-space::after{content:''}
 .worksheet-problems .problem{border:1px solid #d9e0d2;border-radius:4px;padding:4px 6px 4px 13px}.snapshot-operator{container-type:size}.snapshot-operator-glyph{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:min(78cqh,150cqw);line-height:1}
-.canvas-object.bar-object{min-width:0;min-height:0;padding:0;border:0;border-radius:2px;background:#637e50;box-shadow:none}.snapshot-bar{border:0!important;border-radius:1px;background:#637e50}
+.canvas-object.bar-object{min-width:0;min-height:0;padding:0;border:0;border-radius:2px;background:#637e50;box-shadow:none}.snapshot-bar{color:#637e50}
 
 .canvas-scroll {
   max-width: 100%;
@@ -25,6 +25,14 @@
   overscroll-behavior-x: contain;
 }
 .canvas-scroll .freeform-canvas {
+  box-sizing: content-box;
+  min-height: 0;
+  --canvas-grid-line: #eef2ea;
+  background-image:
+    linear-gradient(to right, transparent calc(50% - .5px), var(--canvas-grid-line) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px)),
+    linear-gradient(to bottom, transparent calc(50% - .5px), var(--canvas-grid-line) calc(50% - .5px) calc(50% + .5px), transparent calc(50% + .5px));
+  background-position: center;
+  background-size: var(--canvas-grid-size) var(--canvas-grid-size);
   touch-action: pan-x pan-y;
 }
 .builder-palette .add-operand {
@@ -57,3 +65,29 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.canvas-object.fraction-object{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 4px 1fr;padding:0;gap:0}
+.canvas-object.operand-object{gap:9px}
+.canvas-object.canvas-object-drag-preview{position:fixed;z-index:1000;pointer-events:none;box-shadow:0 6px 18px #263d3533}
+.fraction-object>span{overflow:hidden;text-overflow:ellipsis;text-align:center}
+.fraction-object>i{align-self:stretch;background:#637e50;border-radius:2px}
+.snapshot-fraction-operand input{text-align:center}
+.snapshot-token.snapshot-fraction-answer{font-size:inherit!important;font-variant-numeric:tabular-nums lining-nums}
+
+.worksheet-designs{min-width:0;margin:0 0 16px;padding:0;border:0}
+.worksheet-designs legend{color:#496340;font-size:11px;font-weight:600}
+.worksheet-designs ul{display:grid;gap:5px;margin:7px 0;padding:0;list-style:none}
+.worksheet-designs li{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 8px;background:#f0f4e7;border-radius:4px;font-size:11px;overflow-wrap:anywhere}
+.worksheet-designs li button{flex:none;padding:4px}
+.worksheet-designs small{display:block;margin-top:6px;color:#597247;font-size:10px;line-height:1.5}
+.problem-design-select{min-width:0;flex:none;margin:0 0 3px;padding:2px 4px;background:#f7f9f2;font-size:10px;text-overflow:ellipsis}
+@media print{.problem-design-select{display:none!important}}
+
+.catalog-controls,.catalog-actions{flex-wrap:wrap}
+.catalog-actions{display:flex;gap:8px;align-items:center}
+.catalog-attribution{font-size:10px;color:#64745b;margin:8px 0}
+.catalog-preview-modal{width:min(760px,96vw);max-height:90vh;overflow:auto}
+.catalog-preview-modal .preview-panel{margin-top:16px}
+.modal textarea{display:block;width:100%;margin-top:8px;padding:10px 11px;border:1px solid #dfe5d7;border-radius:5px;color:#45563e;font:inherit;resize:vertical}
+.publication-list{margin-top:28px}
+.publication-list article{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #e1e7d9}
+.publication-list article p{font-size:11px;color:#64745b}
