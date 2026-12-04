@@ -176,12 +176,12 @@ test('ST-03: Public Catalog Publishing, Snapshot Isolation, Search/Filter, Copy 
     await page.getByRole('button', { name: 'Delete Snapshot Isolation Sheet', exact: true }).click()
     await page.getByRole('status').filter({ hasText: /Removed from your library/i }).waitFor()
 
-    // Verify public snapshot remains in Explore catalog
+   // Verify public snapshot remains in Explore catalog
     await page.getByRole('button', { name: 'Explore catalog' }).first().click()
     await page.getByLabel('Search catalog').fill('Snapshot Isolation Sheet')
     await page.getByLabel('Filter by category').selectOption('Addition')
     const cardTitleBtn = page.getByRole('button', { name: 'Snapshot Isolation Sheet', exact: true })
-    assert.equal(await cardTitleBtn.isVisible(), true)
+    await cardTitleBtn.waitFor()
 
     // 3. Preview & Generate independent copy from Catalog
     await cardTitleBtn.click()
@@ -195,7 +195,7 @@ test('ST-03: Public Catalog Publishing, Snapshot Isolation, Search/Filter, Copy 
 
     await page.getByRole('button', { name: 'Explore catalog' }).first().click()
     await page.getByLabel('Search catalog').fill('Snapshot Isolation Sheet')
-    assert.equal(await page.getByText('No matches').isVisible(), true)
+    await page.getByText('No matches').waitFor()
   } finally {
     await context.close()
     await app.cleanup()
