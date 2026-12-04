@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Operand } from '../src/models/problemElements.js';
 import { ProblemInstance, ProblemTemplate } from '../src/models/worksheet.js';
 
-// Validates the canvas operands against the solution expression, then generates
+// Validates the canvas operands, then generates
 // the requested number of problems with drawn operand values and calculated answers.
 // This produces ready-to-use problems from a template for a worksheet.
 describe('ProblemTemplate.generateInstances(count, layout)', () => {
@@ -18,7 +18,8 @@ describe('ProblemTemplate.generateInstances(count, layout)', () => {
       ],
     });
 
-    const instances = template.generateInstances(3);
+    const layout = template.layout(640, 320);
+    const instances = template.generateInstances(3, layout);
 
     const expectedCount = 3;
     const expectedValues = { A: 3, B: 4 };
@@ -29,6 +30,7 @@ describe('ProblemTemplate.generateInstances(count, layout)', () => {
       assert.ok(instance instanceof ProblemInstance);
       assert.deepStrictEqual(instance.values, expectedValues);
       assert.strictEqual(instance.answer, expectedAnswer);
+      assert.strictEqual(instance.layout, layout);
     }
   });
 
@@ -61,21 +63,12 @@ describe('ProblemTemplate.generateInstances(count, layout)', () => {
       canvasItems: [new Operand({ value: 'A', x: 20, constraint: { mode: 'fixed', value: 3 } })],
     });
 
-    const expectedMessage = 'Add at least two operands to the problem canvas.';
-    let result;
-    try {
-      template.generateInstances(1);
-    } catch (error) {
-      result = error;
-    }
-
-    assert.ok(result instanceof Error, 'Expected generation to throw an error');
-    assert.strictEqual(result.message, expectedMessage);
+    assert.throws(() => template.generateInstances(1), {
+      message: 'Add at least two operands to the problem canvas.',
+    });
   });
 
-  // Missing operand in expression. Use canvas operands A and B, rule "A + 1", and count=1.
-  // Expect the error "Expression order is missing B."
-  it('Missing operand in expression: throws when the rule omits a canvas operand', () => {
+  it('Generates canvas values when the rule omits a canvas operand', () => {
     const template = new ProblemTemplate({
       rule: 'A + 1',
       canvasItems: [
@@ -84,15 +77,8 @@ describe('ProblemTemplate.generateInstances(count, layout)', () => {
       ],
     });
 
-    const expectedMessage = 'Expression order is missing B.';
-    let result;
-    try {
-      template.generateInstances(1);
-    } catch (error) {
-      result = error;
-    }
-
-    assert.ok(result instanceof Error, 'Expected generation to throw an error');
-    assert.strictEqual(result.message, expectedMessage);
+    const [instance] = template.generateInstances(1);
+    assert.deepStrictEqual(instance.values, { A: 3, B: 4 });
+    assert.strictEqual(instance.answer, 4);
   });
 });

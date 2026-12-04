@@ -5,8 +5,8 @@ import { ProblemTemplate } from '../src/models/worksheet.js';
 
 // Builds an expression from canvas operands and operators in left-to-right order.
 // This lets the editor derive the solution expression from the canvas layout.
-describe('ProblemTemplate.layoutExpression(elements)', () => {
-  const template = new ProblemTemplate();
+describe('Automatic ProblemTemplate rules after canvas updates', () => {
+  const template = new ProblemTemplate({ operator: '-', rule: 'A - B', expressionEdited: false });
 
   // Unsorted elements. Supply B at x=80, A at x=20, and + at x=50, in that order.
   // Expect "A + B" and the original array order of B, A, +.
@@ -16,7 +16,7 @@ describe('ProblemTemplate.layoutExpression(elements)', () => {
     const plus = new Operator({ value: '+', x: 50 });
     const elements = [operandB, operandA, plus];
 
-    const result = template.layoutExpression(elements);
+    const result = template.withElements(elements).rule;
     const expected = 'A + B';
     const expectedOrder = [operandB, operandA, plus];
 
@@ -35,7 +35,7 @@ describe('ProblemTemplate.layoutExpression(elements)', () => {
       new Operand({ value: 'C', x: 90 }),
     ];
 
-    const result = template.layoutExpression(elements);
+    const result = template.withElements(elements).rule;
     const expected = 'A + B * C';
 
     assert.strictEqual(result, expected);
@@ -52,18 +52,17 @@ describe('ProblemTemplate.layoutExpression(elements)', () => {
       new Operand({ value: 'B', x: 90 }),
     ];
 
-    const result = template.layoutExpression(elements);
+    const result = template.withElements(elements).rule;
     const expected = 'A + B';
 
     assert.strictEqual(result, expected);
   });
 
-  // Empty input boundary. Supply an empty elements array.
-  // Expect an empty string.
-  it('Empty input boundary: returns an empty string', () => {
-    const result = template.layoutExpression([]);
-    const expected = '';
-
-    assert.strictEqual(result, expected);
+  it('Clearing the canvas clears the automatic expression and prevents generation', () => {
+    const updated = template.withElements([]);
+    assert.strictEqual(updated.rule, '');
+    assert.throws(() => updated.generateInstances(1), {
+      message: 'Add at least two operands to the problem canvas.',
+    });
   });
 });
