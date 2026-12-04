@@ -2,6 +2,8 @@ import { read, write } from './storage.js'
 
 const normalizedTitle = item => String(item.title || item.name || '').trim().normalize('NFC').toLowerCase()
 
+export const savedDesignKey = id => `saved:${id}`
+
 export function libraryNameMatches(items, item) {
   const title = normalizedTitle(item)
   return items.filter(entry => entry.kind === item.kind && normalizedTitle(entry) === title)
