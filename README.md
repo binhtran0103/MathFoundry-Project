@@ -94,5 +94,6 @@ node --test tests/*.test.js
 
 Run End-to-End System Tests (tests/system.test.js):
 (Requires Playwright Chromium binaries; install via npx playwright install chromium if needed)
+Playwright: 1.65.2 | Chromium: 159.0.8154.6
 
 node --test tests/system.test.js
