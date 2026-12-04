@@ -27,7 +27,7 @@ test('a fraction moves as one object and its quotient survives saving and reload
 })
 
 // Only one pair satisfies each comparison, even though both ranges include zero.
-test('fraction generation and rerolls enforce comparisons and a nonzero denominator', () => {
+test('fraction generation enforces both strict comparisons at a single legal pair', () => {
   const design = fractionDesign()
   const [fraction] = design.canvasItems
   const config = { min: -1, max: 1 }
@@ -39,10 +39,44 @@ test('fraction generation and rerolls enforce comparisons and a nonzero denomina
     })
     const sheet = Worksheet.generate(design.withElements([group]), 4)
     for (const problem of sheet.problems) assert.deepEqual(problem.values, { A: 0, B: denominator })
-    assert.deepEqual(sheet.changeOperand(0, 'B').problems[0].values, { A: 0, B: denominator })
-    assert.throws(() => sheet.changeOperand(0, 'B', 0), /No fraction/)
-    assert.throws(() => sheet.changeOperand(0, 'A', denominator), /No fraction/)
-    const impossible = group.with({ denominator: group.denominator.withSettings({ multiple: 2 }) })
-    assert.throws(() => Worksheet.generate(design.withElements([impossible]), 1), /No fraction/)
   }
+})
+
+test('reroll changes the denominator, skips zero, and recalculates the quotient', (t) => {
+  // The middle draw would select zero if the full denominator range were used.
+  t.mock.method(Math, 'random', () => 0.5)
+  const design = fractionDesign()
+  const [fraction] = design.canvasItems
+  const group = fraction.with({
+    numerator: fraction.numerator.withSettings({ mode: 'fixed', value: 2 }),
+    denominator: fraction.denominator.withSettings({ min: -1, max: 1 }),
+  })
+  const sheet = Worksheet.generate(design.withElements([group]), 1)
+  const { B: before } = sheet.problems[0].values
+  assert.equal(Math.abs(before), 1)
+
+  const rerolled = sheet.changeOperand(0, 'B')
+  assert.deepEqual(rerolled.problems[0].values, { A: 2, B: -before })
+  assert.equal(rerolled.answerKey.answerAt(0), -2 / before)
+})
+
+test('fraction rejects zero denominators and equality under a strict comparison', () => {
+  const design = fractionDesign()
+  const [fraction] = design.canvasItems
+  const group = fraction.with({
+    relation: 'less',
+    numerator: fraction.numerator.withSettings({ mode: 'fixed', value: -1 }),
+    denominator: fraction.denominator.withSettings({ mode: 'fixed', value: 1 }),
+  })
+  const template = design.withElements([group])
+  const sheet = Worksheet.generate(template, 1)
+  const noFraction = /No fraction satisfies these settings/
+
+  assert.throws(() => sheet.changeOperand(0, 'B', 0), noFraction)
+  assert.throws(() => sheet.changeOperand(0, 'A', 1), noFraction)
+
+  const impossible = group.with({
+    denominator: group.denominator.withSettings({ mode: 'fixed', value: 0 }),
+  })
+  assert.throws(() => Worksheet.generate(design.withElements([impossible]), 1), noFraction)
 })

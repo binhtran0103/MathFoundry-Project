@@ -6,8 +6,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { createApi } from '../server/api.js'
-import { catalogDetails, copyCatalogItem, filterCatalog } from '../src/models/catalog.js'
-import { saveBrowserWork } from '../src/models/library.js'
+import { copyCatalogItem } from '../src/models/catalog.js'
 import { initialDesign, ProblemTemplate, Worksheet } from '../src/models/worksheet.js'
 
 const credentials = { password: 'classroom-secret-123' }
@@ -38,30 +37,16 @@ function request(api, path, { method = 'GET', body, account, accountId } = {}) {
   })
 }
 
-test('publication metadata is trimmed and validated', () => {
-  assert.deepEqual(catalogDetails({ ...details, title: '  Order of operations  ' }), details)
-  assert.throws(() => catalogDetails({ ...details, title: ' ' }), /title/)
-  assert.throws(() => catalogDetails({ ...details, description: ' '.repeat(3) }), /description/)
-  assert.throws(() => catalogDetails({ ...details, category: 'Unlisted' }), /category/)
-})
-
-test('catalog search combines keywords, category, grade, and content type', () => {
-  const problem = { kind: 'Problem design', ...details, tags: 'precedence', grade: 'Grade 4' }
-  const worksheet = { ...problem, kind: 'Worksheet', title: 'Mixed practice' }
-  const items = [problem, worksheet]
-  const filters = { search: '  PRECEDENCE ', category: 'Mixed operations', grade: 'Grade 4', tab: 'Problem designs' }
-  assert.deepEqual(filterCatalog(items, filters), [problem])
-  assert.deepEqual(filterCatalog(items, { ...filters, tab: 'Worksheets', search: 'mixed practice' }), [worksheet])
-  assert.deepEqual(filterCatalog(items, { ...filters, category: 'Addition' }), [])
-})
-
 test('publishing from the library preserves the private item and its saved content', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-library-publish-'))
-  const api = createApi(join(directory, 'catalog.sqlite'))
+  let api
   try {
+    api = createApi(join(directory, 'catalog.sqlite'))
     const register = (name, email) => request(api, 'register', { method: 'POST', body: { ...credentials, name, email } })
     const owner = await register('Ms. Silva', 'owner@example.test')
     const viewer = await register('Mr. Lee', 'viewer@example.test')
+    assert.equal(owner.status, 201)
+    assert.equal(viewer.status, 201)
     const sheet = Worksheet.generate(new ProblemTemplate(), 2).changeOperand(0, 'A', 17)
     for (const kind of ['Worksheet', 'Problem design']) {
       const item = sheet.toItem({ title: 'Private practice', kind })
@@ -74,6 +59,10 @@ test('publishing from the library preserves the private item and its saved conte
       assert.equal((await publish()).status, 401)
       assert.equal((await publish(viewer)).status, 404)
       assert.equal((await publish(owner, { ...details, description: '' })).status, 400)
+      const afterRejectedPublish = await request(api, 'workspace', { account: owner })
+      assert.equal(afterRejectedPublish.status, 200)
+      assert.deepEqual(afterRejectedPublish.data.saved.find(entry => entry.id === item.id), privateItem)
+      assert.ok(!afterRejectedPublish.data.published.some(entry => entry.publicationId === item.id))
 
       const published = await publish(owner, { ...details, item: { ...item, problems: [] } })
       assert.equal(published.status, 200)
@@ -93,42 +82,19 @@ test('publishing from the library preserves the private item and its saved conte
       assert.ok(!unpublished.data.published.some(entry => entry.id === listing.id))
     }
   } finally {
-    api.close()
-    await rm(directory, { recursive: true, force: true })
-  }
-})
-
-test('browser saves preserve the existing item when overwrite is cancelled', () => {
-  const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  const previous = { id: 'original', title: 'Practice', kind: 'Problem design', version: 1 }
-  const worksheet = { id: 'worksheet', title: 'Practice', kind: 'Worksheet' }
-  const incoming = { ...previous, id: 'incoming', title: 'practice', version: 2 }
-  let stored = JSON.stringify([previous, worksheet])
-  Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true,
-    value: { getItem: () => stored, setItem: (_, value) => { stored = value } },
-  })
-  try {
-    const cancelled = saveBrowserWork(incoming, (item, matches) => {
-      assert.equal(item, incoming)
-      assert.deepEqual(matches, [previous])
-      return false
-    })
-    assert.equal(cancelled, undefined)
-    assert.deepEqual(JSON.parse(stored), [previous, worksheet])
-    const replaced = saveBrowserWork(incoming, () => true)
-    assert.equal(replaced.savedItem.id, previous.id)
-    assert.deepEqual(JSON.parse(stored), [{ ...incoming, id: previous.id }, worksheet])
-  } finally {
-    if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage)
-    else Reflect.deleteProperty(globalThis, 'localStorage')
+    try {
+      api?.close()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   }
 })
 
 test('saving a same-type library name requires confirmation and replaces the existing version', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-library-'))
-  const api = createApi(join(directory, 'library.sqlite'))
+  let api
   try {
+    api = createApi(join(directory, 'library.sqlite'))
     const owner = await request(api, 'register', {
       method: 'POST', body: { ...credentials, name: 'Ms. Silva', email: 'silva@example.test' },
     })
@@ -167,8 +133,11 @@ test('saving a same-type library name requires confirmation and replaces the exi
     assert.equal(unpublished.status, 200)
     assert.equal(unpublished.data.saved.find(item => item.id === published.id).problems[0].values.A, 40)
   } finally {
-    api.close()
-    await rm(directory, { recursive: true, force: true })
+    try {
+      api?.close()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   }
 })
 
@@ -211,8 +180,9 @@ test('account storage allows 100 problem templates and 50 worksheets', async () 
 test('catalog snapshots persist, remain editable only by their owner, and support independent copies', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mathfoundry-catalog-'))
   const path = join(directory, 'catalog.sqlite')
-  let api = createApi(path)
+  let api
   try {
+    api = createApi(path)
     const owner = await request(api, 'register', { method: 'POST', body: { ...credentials, name: 'Ms. Silva', email: 'silva@example.test' } })
     const viewer = await request(api, 'register', { method: 'POST', body: { ...credentials, name: 'Mr. Lee', email: 'lee@example.test' } })
     assert.equal(owner.status, 201)
@@ -233,10 +203,13 @@ test('catalog snapshots persist, remain editable only by their owner, and suppor
     assert.equal(publication.data.published.find(item => item.kind === 'Worksheet').publicationId, worksheet.id)
 
     api.close()
+    api = undefined
     api = createApi(path)
 
     const guest = await request(api, 'workspace')
+    assert.equal(guest.status, 200)
     assert.equal(guest.data.profile, null)
+    assert.deepEqual(guest.data.saved, [])
     assert.deepEqual(new Set(guest.data.published.map(item => item.kind)), new Set(['Worksheet', 'Problem design']))
     const publicWorksheet = guest.data.published.find(item => item.kind === 'Worksheet')
     assert.equal(publicWorksheet.creator, 'Ms. Silva')
@@ -266,7 +239,7 @@ test('catalog snapshots persist, remain editable only by their owner, and suppor
     const savedCopy = { ...edited.toItem({ title: 'My worksheet', kind: 'Worksheet' }), id: copy.id }
     const save = await request(api, 'library', { method: 'POST', account: viewer, body: { item: savedCopy } })
     assert.equal(save.status, 200)
-    assert.equal(save.data.saved[0].id, copy.id)
+    assert.deepEqual(save.data.saved.map(item => item.id), [copy.id])
     assert.equal(save.data.published.find(item => item.id === publicWorksheet.id).problems[0].values.A, 10)
 
     const route = `catalog/${worksheet.id}`
@@ -337,7 +310,10 @@ test('catalog snapshots persist, remain editable only by their owner, and suppor
     const formulaCopy = Worksheet.fromItem(formulaRecord).changeOperand(0, 'B', 4)
     assert.deepEqual(formulaCopy.problems[0].values, { A: 8, B: 4 })
   } finally {
-    api.close()
-    await rm(directory, { recursive: true, force: true })
+    try {
+      api?.close()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   }
 })

@@ -40,7 +40,10 @@ test('fraction parts and standalone operands can form a dependency chain', () =>
   assert.equal(values[a.value], sheet.problems[0].values[a.value])
   assert.throws(() => edited.changeOperand(0, 'D', 4), /No values/)
   const rerolled = edited.changeOperand(0, 'C').problems[0].values
-  assert.equal(rerolled.C % values.D, 0)
+  assert.equal(rerolled.B, values.B)
+  assert.equal(rerolled.D, values.D)
+  assert.equal(rerolled.C % rerolled.D, 0)
+  assert.ok(rerolled.C > rerolled.D)
 })
 
 // Invalid reference graphs should report configuration errors before drawing values.
@@ -79,7 +82,9 @@ test('formulas follow multiple references, update after edits, and survive renam
   assert.throws(() => edited.changeOperand(0, 'C', 10), /calculated from its formula/)
 })
 
-test('a fraction formula backtracks when it would produce a zero denominator or violate the comparison', () => {
+test('a fraction formula backtracks when it would produce a zero denominator or violate the comparison', (t) => {
+  // Start at A = 4, which produces a zero denominator and forces backtracking.
+  t.mock.method(Math, 'random', () => 0.99)
   const base = new ProblemTemplate().withElements([]).appendOperand(700, 'fraction')
   const [fraction] = base.canvasItems
   const template = base.withElements([fraction.with({
