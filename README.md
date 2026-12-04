@@ -87,9 +87,9 @@ node --test
 
 (or via npm: npm test)
 
-Run Component Test suites (tests/*.component.test.js):
+Run Component Test suites (tests/*.test.js):
 
-node --test tests/*.component.test.js
+node --test tests/*.test.js
 
 
 Run End-to-End System Tests (tests/system.test.js):
