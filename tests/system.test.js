@@ -202,43 +202,12 @@ test('ST-03: Public Catalog Publishing, Snapshot Isolation, Search/Filter, Copy 
   }
 })
 
-test('ST-04: Invalid Input, Math Errors, Cycle Detection & Security Validation (Negative E2E)', async () => {
+test('ST-04: A teacher corrects a division worksheet and reopens it with a working answer key', async () => {
   const app = await startApp()
   const context = await app.browser.newContext()
   const page = await context.newPage()
   try {
     await page.goto(app.baseUrl)
-    await page.getByRole('button', { name: 'Design a Problem' }).first().click()
-    const editorAlert = page.locator('.editor-stage').getByRole('alert')
-
-    // Case 1: Invalid range (Minimum > Maximum -> OperandConstraint.draw throws range error)
-    await page.getByRole('button', { name: 'Operand B', exact: true }).click()
-    const numInputs = page.locator('.operand-settings input[type="number"]')
-    await numInputs.nth(0).fill('50') // Minimum = 50
-    await numInputs.nth(1).fill('10') // Maximum = 10 (< Minimum)
-    await page.getByRole('button', { name: 'Generate worksheet', exact: true }).click()
-    assert.match(await editorAlert.textContent(), /Choose a valid range/i)
-
-    // Restore valid range on B
-    await numInputs.nth(0).fill('10')
-    await numInputs.nth(1).fill('20')
-
-    // Case 2: Cyclic dependency (A depends on B, B depends on A)
-    await page.getByRole('button', { name: 'Operand A', exact: true }).click()
-    await page.getByLabel('Operand A generation mode').selectOption('formula')
-    await page.getByLabel('Operand A value formula').fill('B + 1')
-    await page.getByRole('button', { name: 'Operand B', exact: true }).click()
-    await page.getByLabel('Operand B generation mode').selectOption('formula')
-    await page.getByLabel('Operand B value formula').fill('A + 1')
-    await page.getByRole('button', { name: 'Generate worksheet', exact: true }).click()
-    assert.match(await editorAlert.textContent(), /cycle/i)
-
-    // Case 3: Invalid Operand ID format (scoped to .operand-id-form alert)
-    await page.getByLabel('Operand ID').fill('123INVALID')
-    await page.getByRole('button', { name: 'Apply ID', exact: true }).click()
-    assert.match(await page.locator('.operand-id-form').getByRole('alert').textContent(), /Start with a letter/i)
-
-    // Case 4: Division by zero leaves answer blank on preview, and Server API rejects saving invalid math
     await page.getByRole('button', { name: 'Open account', exact: true }).click()
     const authDialog = page.getByRole('dialog')
     await authDialog.getByRole('button', { name: 'Create an account', exact: true }).click()
@@ -248,72 +217,73 @@ test('ST-04: Invalid Input, Math Errors, Cycle Detection & Security Validation (
     await authDialog.getByRole('button', { name: 'Create account', exact: true }).click()
     await page.getByRole('status').filter({ hasText: /account is ready/i }).waitFor()
 
-    await page.getByRole('button', { name: 'Operand A', exact: true }).click()
-    await page.getByLabel('Operand A generation mode').selectOption('fixed')
+    await page.getByRole('button', { name: 'Design a Problem' }).first().click()
+    const title = 'Division by a one-digit divisor'
+    await page.getByLabel('Problem design title').fill(title)
+    await page.locator('.problem-canvas').getByRole('button', { name: /^Operator / }).click()
+    await page.locator('.selected-object-card').getByRole('combobox').selectOption('/')
+
     await page.getByRole('button', { name: 'Operand B', exact: true }).click()
-    await page.getByLabel('Operand B generation mode').selectOption('fixed')
-    await page.locator('.operand-settings label').filter({ hasText: /^Value/ }).locator('input').fill('0')
-    await page.getByLabel('Expression Order').fill('A / B')
-    await page.getByRole('button', { name: 'Save work', exact: true }).click()
-    await page.getByRole('dialog').getByRole('button', { name: 'Save worksheet', exact: true }).click()
-    assert.match(await page.getByRole('dialog').getByRole('alert').textContent(), /Division by zero/i)
+    const operandId = page.getByLabel('Operand ID')
+    const applyId = page.getByRole('button', { name: 'Apply ID', exact: true })
+    await operandId.fill('1DIVISOR')
+    await applyId.click()
+    assert.match(await page.locator('.operand-id-form').getByRole('alert').textContent(), /Start with a letter/i)
+    await operandId.fill('DIVISOR')
+    await applyId.click()
+    assert.equal(await page.getByLabel('Expression Order').inputValue(), 'A / DIVISOR')
+
+    // Start with a single sample divisor before expanding to the practice range.
+    const minimum = page.getByLabel('Minimum', { exact: true })
+    const maximum = page.getByLabel('Maximum', { exact: true })
+    const generate = page.getByRole('button', { name: 'Generate worksheet', exact: true })
+    const editorAlert = page.locator('.editor-stage').getByRole('alert')
+    await maximum.fill('0')
+    await generate.click()
+    assert.match(await editorAlert.textContent(), /Choose a valid range/i)
+    await minimum.fill('0')
+
+    // Each dividend should be triple its divisor. Referencing the dividend itself creates a cycle.
+    await page.getByRole('button', { name: 'Operand A', exact: true }).click()
+    await page.getByLabel('Operand A generation mode').selectOption('formula')
+    const formula = page.getByLabel('Operand A value formula')
+    await formula.fill('A * 3')
+    await generate.click()
+    assert.match(await editorAlert.textContent(), /cycle/i)
+    await formula.fill('DIVISOR * 3')
+
+    const saveWork = page.getByRole('button', { name: 'Save work', exact: true })
+    const saveDialog = page.getByRole('dialog')
+    const saveWorksheet = saveDialog.getByRole('button', { name: 'Save worksheet', exact: true })
+    await saveWork.click()
+    await saveWorksheet.click()
+    assert.match(await saveDialog.getByRole('alert').textContent(), /Division by zero/i)
+    await saveDialog.getByRole('button', { name: 'Close dialog' }).click()
+
+    await page.getByRole('button', { name: 'Operand DIVISOR', exact: true }).click()
+    await maximum.fill('9')
+    await minimum.fill('1')
+    await saveWork.click()
+    await saveWorksheet.click()
+    await page.getByRole('status').filter({ hasText: /Worksheet saved/i }).waitFor()
+    await page.getByRole('button', { name: /My library/ }).click()
+    await page.getByRole('button', { name: 'Open ' + title, exact: true }).click()
+    await page.getByRole('switch', { name: 'Show answer key' }).click()
+    const answers = await page.locator('.worksheet-problems .snapshot-answer').allTextContents()
+    assert.ok(answers.length > 0)
+    assert.ok(answers.every(answer => answer === 'Answer 3'))
   } finally {
     await context.close()
     await app.cleanup()
   }
 })
 
-test('ST-05: Canvas Drag-and-Drop Collision Detection, Object Resize & Session Logout', async () => {
+test('ST-05: A teacher corrects an overlapping answer space and retrieves the saved layout after signing back in', async () => {
   const app = await startApp()
   const context = await app.browser.newContext({ viewport: { width: 1440, height: 960 } })
   const page = await context.newPage()
   try {
     await page.goto(app.baseUrl)
-    await page.getByRole('button', { name: 'Design a Problem' }).first().click()
-
-    const answerBtn = page.getByRole('button', { name: /Answer Blank space/i })
-    const operandA = page.getByRole('button', { name: 'Operand A', exact: true })
-    const canvas = page.locator('.problem-canvas')
-    const editorAlert = page.locator('.editor-stage').getByRole('alert')
-    await canvas.scrollIntoViewIfNeeded()
-
-    const srcBox = await answerBtn.boundingBox()
-    const targetBox = await operandA.boundingBox()
-    const canvasBox = await canvas.boundingBox()
-
-    const startX = srcBox.x + srcBox.width / 2
-    const startY = srcBox.y + srcBox.height / 2
-    const dropX = targetBox.x + targetBox.width / 2
-    const dropY = targetBox.y + targetBox.height / 2
-
-    // 1. Drag Answer Space onto Operand A -> expect overlap rejection
-    await answerBtn.dispatchEvent('pointerdown', { button: 0, pointerId: 1, clientX: startX, clientY: startY })
-    await page.evaluate(({ x, y }) => {
-      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, clientX: x, clientY: y, bubbles: true }))
-      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientX: x, clientY: y, bubbles: true }))
-    }, { x: dropX, y: dropY })
-    assert.match(await editorAlert.textContent(), /overlaps another object/i)
-
-    // 2. Drop Answer Space into the clear 150px gap between Operator '+' (x=350) and Operand B (x=560)
-    // At x = 448 (width 120 -> spans 388..508), it sits on the exact same row (y = height/2) without overlapping!
-    const clearX = canvasBox.x + 448
-    const clearY = canvasBox.y + canvasBox.height / 2
-
-    await answerBtn.dispatchEvent('pointerdown', { button: 0, pointerId: 2, clientX: startX, clientY: startY })
-    await page.evaluate(({ x, y }) => {
-      window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 2, clientX: x, clientY: y, bubbles: true }))
-      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, clientX: x, clientY: y, bubbles: true }))
-    }, { x: clearX, y: clearY })
-
-    // Expanding width from 120 to 300 spans 298..598, colliding with Operator '+' and Operand B!
-    await page.getByLabel('Answer space width').fill('300')
-    assert.match(await editorAlert.textContent(), /overlaps another object/i)
-
-    // 3. Valid resize succeeds without error
-    await page.getByLabel('Answer space width').fill('110')
-    assert.equal(await page.getByLabel('Answer space width').inputValue(), '110')
-
-    // 4. Register, Sign out, and verify session teardown
     await page.getByRole('button', { name: 'Open account', exact: true }).click()
     const authDialog = page.getByRole('dialog')
     await authDialog.getByRole('button', { name: 'Create an account', exact: true }).click()
@@ -323,9 +293,58 @@ test('ST-05: Canvas Drag-and-Drop Collision Detection, Object Resize & Session L
     await authDialog.getByRole('button', { name: 'Create account', exact: true }).click()
     await page.getByRole('status').filter({ hasText: /account is ready/i }).waitFor()
 
+    await page.getByRole('button', { name: 'Design a Problem' }).first().click()
+
+    const title = 'Compact answer space practice'
+    await page.getByLabel('Problem design title').fill(title)
+    const answerBtn = page.getByRole('button', { name: /Answer Blank space/i })
+    const operandA = page.getByRole('button', { name: 'Operand A', exact: true })
+    const canvas = page.locator('.problem-canvas')
+    const editorAlert = page.locator('.editor-stage').getByRole('alert')
+    await canvas.scrollIntoViewIfNeeded()
+
+    const placedAnswer = canvas.getByRole('button', { name: 'Answer', exact: true })
+    await answerBtn.dragTo(operandA)
+    assert.match(await editorAlert.textContent(), /position overlaps another object/i)
+    assert.equal(await placedAnswer.count(), 0)
+
+    // Place the answer space in the gap between the operator and the second operand.
+    const operator = await canvas.getByRole('button', { name: /^Operator / }).boundingBox()
+    const operandB = await canvas.getByRole('button', { name: 'Operand B', exact: true }).boundingBox()
+    const canvasBox = await canvas.boundingBox()
+    await answerBtn.dragTo(canvas, { targetPosition: {
+      x: (operator.x + operator.width + operandB.x) / 2 - canvasBox.x,
+      y: operator.y + operator.height / 2 - canvasBox.y,
+    } })
+    await placedAnswer.waitFor()
+    const answerPosition = () => placedAnswer.evaluate(button => [button.style.left, button.style.top])
+    const position = await answerPosition()
+    const width = page.getByLabel('Answer space width')
+    const originalWidth = await width.inputValue()
+    await width.fill('300')
+    assert.match(await editorAlert.textContent(), /size overlaps another object/i)
+    assert.equal(await width.inputValue(), originalWidth)
+    await width.fill('110')
+    assert.equal(await width.inputValue(), '110')
+
+    await page.getByRole('button', { name: 'Save work', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Save problem design', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: /Problem design saved/i }).waitFor()
+
     await page.getByRole('button', { name: 'Open account', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Sign out', exact: true }).click()
     await page.getByRole('status').filter({ hasText: /Signed out/i }).waitFor()
+
+    await page.getByRole('button', { name: 'Open account', exact: true }).click()
+    await authDialog.getByLabel('Email').fill('session@mathfoundry.edu')
+    await authDialog.getByLabel('Password').fill('SecurePass1234!')
+    await authDialog.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await page.getByRole('status').filter({ hasText: /Signed in/i }).waitFor()
+    await page.getByRole('button', { name: /My library/ }).click()
+    await page.getByRole('button', { name: 'Open ' + title, exact: true }).click()
+    await placedAnswer.click()
+    assert.equal(await page.getByLabel('Answer space width').inputValue(), '110')
+    assert.deepEqual(await answerPosition(), position)
   } finally {
     await context.close()
     await app.cleanup()
