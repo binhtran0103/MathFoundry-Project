@@ -1,99 +1,86 @@
-MathFoundry
+**MathFoundry** is a full-stack web application that enables teachers, tutors, and educators to visually design custom math problem templates, generate printable multi-problem worksheets with synchronized answer keys, and share resources through a public community catalog.
 
-MathFoundry is a full-stack web application that enables teachers, tutors, and educators to visually design custom math problem templates, generate printable multi-problem worksheets with synchronized answer keys, and share resources through a public community catalog.
+## Key Features
 
-Key Features
+### 1. Freeform Problem Builder (`ProblemEditorView`)
 
-Freeform Problem Builder (ProblemEditorView):
+- **Visual Canvas:** Drag-and-drop visual canvas with real-time spatial collision detection (`x`, `y`, `width`, and `height` boundary checks).
+- **Configurable Operands:** Supports **Fixed** values, constrained **Random** ranges (`min`, `max`, `multiple`, `multipleOf` divisibility), and **Algebraic Formulas** (e.g., `BASE * 3`, `(A + B) * 2`) with automatic topological dependency resolution and backtracking.
+- **Composite Fraction Elements:** Supports numerator/denominator constraints, inequality enforcement (`less`, `greater`, `any`), and blank answer slots.
+- **Live Operand Renaming:** Automatically updates solution expressions and active worksheets whenever operands are renamed.
 
-Drag-and-drop visual canvas with real-time spatial collision detection (x, y, width, and height boundary checks).
+### 2. Multi-Source Worksheet Generator (`WorksheetGeneratorView`)
 
-Configurable operands supporting Fixed values, constrained Random ranges (min, max, multiple, multipleOf divisibility), and Algebraic Formulas (e.g., BASE * 3, (A + B) * 2) with automatic topological dependency resolution and backtracking.
+- **Flexible Generation:** Generate **6 to 30** problem instances from a single design or mix multiple saved problem templates into one cohesive worksheet.
+- **Interactive Fine-Tuning:** Manually edit or reroll single operands directly on the live preview, triggering instant recalculation of dependent formulas and answers.
+- **Print-Ready Output:** Includes a toggleable Answer Key and clean, print-ready layout formatting optimized for PDF export or physical printing.
 
-Composite Fraction elements supporting numerator/denominator constraints, inequality enforcement (less, greater, any), and blank answer slots.
+### 3. Dual-Mode Library & Account Persistence
 
-Live operand renaming that automatically updates solution expressions and active worksheets.
+- **Guest Mode:** Save and manage problem designs and worksheets locally in the browser (`localStorage`) with duplicate-title overwrite protection.
+- **Authenticated Mode:** Register and sign in securely using `scrypt` password hashing and `HttpOnly` session cookies (`mf_session`) backed by SQLite (`node:sqlite`). Users can import existing browser work into their cloud library and manage resources within per-account storage quotas.
 
-Multi-Source Worksheet Generator (WorksheetGeneratorView):
+### 4. Public Catalog & Snapshot Isolation (`CatalogView`)
 
-Generate 6 to 30 problem instances from a single design or mix multiple saved problem templates into one worksheet.
+- **Resource Publishing:** Publish worksheets and problem designs with rich category and grade-level metadata.
+- **Snapshot Isolation:** Published listings store a frozen snapshot (`payload`) completely separate from private library edits (`library_payload`), ensuring public community resources remain intact even if private drafts are later modified or deleted.
+- **Discovery & Cloning:** Search, filter, preview, and clone independent copies (with newly assigned UUIDs) directly into a user's personal workspace.
 
-Fine-tune individual problems on the preview by manually editing or rerolling single operands, with instant recalculation of dependent formulas and answers.
+## Getting Started
 
-Toggleable Answer Key and print-ready layout formatting.
+### Prerequisites
 
-Dual-Mode Library & Account Persistence:
+- **Node.js:** `v20.0.0` or higher (required for native `node:test` and `node:sqlite` support)
+- **npm:** Included with Node.js
 
-Guest Mode: Save and manage problem designs and worksheets locally in the browser (localStorage) with duplicate-title overwrite protection.
+### Installation & Local Development
 
-Authenticated Mode: Register/sign in using scrypt password hashing and HttpOnly session cookies (mf_session) backed by SQLite (node:sqlite), import existing browser work into the cloud library, and enforce per-account storage quotas.
+1. **Clone the repository and navigate to the project root:**
 
-Public Catalog & Snapshot Isolation (CatalogView):
+   ```bash
+   git clone https://github.com/binhtran0103/MathFoundry-Project.git
+   cd MathFoundry-Project
+   ```
 
-Publish worksheets and problem designs with category and grade-level metadata.
+2. **Install project dependencies:**
 
-Snapshot Isolation: Published listings store a frozen snapshot (payload) separate from private library edits (library_payload), ensuring public resources remain intact even if private drafts are modified or deleted.
+   ```bash
+   npm install
+   ```
 
-Search, filter, preview, and clone independent copies (UUID-assigned) into a user's workspace.
+3. **Start the local development server:**
 
-Architecture & Tech Stack
+   ```bash
+   npm run dev
+   ```
 
-MathFoundry follows an MVC-inspired, domain-driven architecture with isomorphic domain models shared between the browser and the Node.js server:
+4. **Access the application:**
+   Open your browser and navigate to the local URL shown in your terminal (typically `http://localhost:5173`).
 
-Frontend: React 19, Vite, custom state orchestration hook (useWorksheetController), and modular CSS.
+---
 
-Domain Engine (src/models/): Immutable classes (ProblemTemplate, Worksheet, ProblemElement, Operand, Operator, Fraction, StyleItem, OperandConstraint, SolutionSolver) using a safe recursive-descent expression parser (no eval()).
+## Running the Test Suite
 
-Backend & Persistence (server/): Custom REST API middleware (/api/*) integrated with Vite and persistent storage powered by Node's native SQLite module (node:sqlite in WAL mode via WorkspaceStore).
+MathFoundry includes automated Unit, Component, and End-to-End System tests built on Node's native test runner (`node:test`).
 
-Testing (tests/): Node's native test runner (node:test + node:assert/strict) for Unit and Component tests, and Playwright (Chromium) for full-stack End-to-End (E2E) System tests.
+- **Run all tests (Unit, Component, and System E2E):**
 
-Getting Started
+  ```bash
+  node --test
+  ```
 
-Prerequisites
+  _(or via npm script: `npm test`)_
 
-Node.js v20.0.0 or higher (required for node:test and node:sqlite)
+- **Run Unit & Component Test suites (`tests/*.test.js`):**
 
-npm (included with Node.js)
+  ```bash
+  node --test tests/*.test.js
+  ```
 
-Installation & Local Development
+- **Run End-to-End System Tests (`tests/system.test.js`):**
+  > **Note:** Requires Playwright Chromium binaries (`Playwright: 1.65.2` | `Chromium: 159.0.8154.6`). If not already installed, run `npx playwright install chromium` first.
+  ```bash
+  node --test tests/system.test.js
+  ```
 
-Clone the repository and navigate to the project root:
-
-git clone https://github.com/binhtran0103/MathFoundry-Project.git
-cd MathFoundry-Project
-
-
-Install project dependencies:
-
-npm install
-
-
-Start the local development server:
-
-npm run dev
-
-
-Open the local URL shown in your terminal (typically http://localhost:5173).
-
-Running the Test Suite
-
-MathFoundry includes automated Unit, Component, and End-to-End System tests using Node's built-in test runner (node:test).
-
-Run all tests (Unit, Component, and System E2E):
-
-node --test
-
-
-(or via npm: npm test)
-
-Run Component Test suites (tests/*.test.js):
-
-node --test tests/*.test.js
-
-
-Run End-to-End System Tests (tests/system.test.js):
-(Requires Playwright Chromium binaries; install via npx playwright install chromium if needed)
-Playwright: 1.65.2 | Chromium: 159.0.8154.6
-
-node --test tests/system.test.js
+---
